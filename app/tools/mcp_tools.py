@@ -39,6 +39,8 @@ def register_tools(mcp: FastMCP) -> None:
     @mcp.tool()
     async def get_candidate_interviews(candidate_name: str) -> List[Dict[str, Any]]:
         """Find current experiences authored by a candidate."""
+        if not candidate_name.strip():
+            return []
         return [
             x.model_dump()
             for x in SearchEngine(await data()).get_candidate_interviews(candidate_name)
@@ -47,11 +49,27 @@ def register_tools(mcp: FastMCP) -> None:
     @mcp.tool()
     async def get_company_questions_by_topic(company: str, topic: str) -> Dict[str, Any]:
         """Return only source questions matching both company and topic."""
+        if not company.strip() or not topic.strip():
+            return {
+                "company": company,
+                "topic": topic,
+                "total_questions_found": 0,
+                "questions": [],
+            }
         return SearchEngine(await data()).get_company_questions_by_topic(company, topic)
 
     @mcp.tool()
     async def check_company_experience(company: str) -> Dict[str, Any]:
         """Check whether the current live index contains a company."""
+        if not company.strip():
+            return {
+                "exists": False,
+                "queried_company": company,
+                "matched_company": None,
+                "total_experiences": 0,
+                "roles_available": [],
+                "authors": [],
+            }
         return SearchEngine(await data()).check_company_experience(company)
 
     @mcp.tool()
@@ -89,11 +107,15 @@ def register_tools(mcp: FastMCP) -> None:
     @mcp.tool()
     async def search_role(role: str) -> List[Dict[str, Any]]:
         """Search current live experiences by role."""
+        if not role.strip():
+            return []
         return [x.model_dump() for x in SearchEngine(await data()).search_by_role(role)]
 
     @mcp.tool()
     async def search_technology(tech: str) -> List[Dict[str, Any]]:
         """Search current live experiences by technology or topic."""
+        if not tech.strip():
+            return []
         return [x.model_dump() for x in SearchEngine(await data()).search_by_technology(tech)]
 
     @mcp.tool()
@@ -122,6 +144,12 @@ def register_tools(mcp: FastMCP) -> None:
     @mcp.tool()
     async def search_keyword(query: str) -> Dict[str, Any]:
         """Run BM25 search across the current live index."""
+        if not query.strip():
+            return {
+                "query": query,
+                "total": 0,
+                "interviews": [],
+            }
         return SearchEngine(await data()).search_keyword(query).model_dump()
 
     @mcp.tool()
