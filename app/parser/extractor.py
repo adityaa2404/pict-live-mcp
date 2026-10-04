@@ -84,7 +84,7 @@ class ExtractorEngine:
         company = ExtractorEngine._label_value(soup, "Company")
         role = ExtractorEngine._label_value(soup, "Role")
         branch = ExtractorEngine._label_value(soup, "Branch")
-        batch = (ExtractorEngine._label_value(soup, "Batch") or\n                 ExtractorEngine._label_value(soup, "Batch/Year of Graduation"))
+        batch = (\n            ExtractorEngine._label_value(soup, "Batch")\n            or ExtractorEngine._label_value(soup, "Batch/Year of Graduation")\n        )
         mode = ExtractorEngine._label_value(soup, "Mode")
         location = ExtractorEngine._label_value(soup, "Location")
         author = ExtractorEngine._first_match(
