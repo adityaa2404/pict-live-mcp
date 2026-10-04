@@ -1,51 +1,56 @@
 # PICT Live MCP Server
 
-[![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
-[![MCP Protocol](https://img.shields.io/badge/MCP-FastMCP-green.svg)](https://github.com/jlowin/fastmcp)
-[![Browser Automation](https://img.shields.io/badge/Playwright-Chromium-orange.svg)](https://playwright.dev/python/)
+Live MCP access to the public PICT Interview Room at https://www.pict.live.
 
-**PICT Live MCP Server** (located at `D:\pict_live_mcp`) provides AI assistants (such as VS Code AI, Claude Desktop, Cursor, and ChatGPT) with structured, real-time access to PICT Live placement interview experiences, candidate profiles, company analytics, and question banks.
+## Architecture
 
----
+MCP client -> FastMCP -> live client -> Redis/in-memory TTL cache -> Playwright Chromium -> pict.live -> HTML extractor -> Pydantic -> MCP response.
 
-## 🏗️ Architecture
+The runtime does not use a hardcoded interview dataset. Experience URLs are discovered from the live site's sitemap and public home/feed/company pages, then rendered and parsed.
 
-```
-                    User / AI Assistant
-                             │
-                VS Code / Claude / Cursor
-                             │
-                     MCP Protocol
-                             │
-                FastMCP Python Server
-                             │
-         ┌───────────────────┴───────────────────┐
-         │                                       │
-   Cache Layer                             Browser Pool
-(Redis / Async In-Memory)               (Playwright Chromium)
-         │                                       │
-         └───────────────────┬───────────────────┘
-                             │
-                     PICT Live Website
-                             │
-                 DOM Extractor Engine
-                             │
-                   Structured Pydantic JSON
-```
+## Tools
 
----
+- refresh_live_data
+- search_company
+- get_candidate_interviews
+- get_company_questions_by_topic
+- check_company_experience
+- get_interview
+- get_profile
+- get_comments
+- search_role
+- search_technology
+- compare_interviews
+- latest_experiences
+- company_statistics
+- search_keyword
+- summarize_interview
+- extract_questions
 
-## ⚙️ Quick Start
+## Local setup
 
-```powershell
-cd D:\pict_live_mcp
-.\venv\Scripts\Activate.ps1
-.\venv\Scripts\python.exe main.py
-```
+PowerShell:
 
-Run tests:
-```powershell
-.\venv\Scripts\python.exe -m pytest tests/ -v
-```
+    python -m venv .venv
+    .\.venv\Scripts\Activate.ps1
+    pip install -r requirements.txt
+    playwright install chromium
+    python main.py
 
-See [working.md](file:///D:/pict_live_mcp/working.md) for full setup, VS Code integration, and command reference.
+Tests:
+
+    python -m pytest tests/ -v
+
+Optional Redis:
+
+    docker compose up redis -d
+
+## Data correctness
+
+The server does not invent CGPA, offer rate, difficulty, role, dates, or other source fields. If a field is not exposed by the source page, it remains null.
+
+Analytics are computed only from records observed from the live site. The get_interview tool never falls back to an unrelated role.
+
+## Responsible crawling
+
+The crawler uses bounded Playwright concurrency and a TTL cache to avoid repeatedly requesting the same public pages. Use a reasonable cache TTL and concurrency when deploying.
