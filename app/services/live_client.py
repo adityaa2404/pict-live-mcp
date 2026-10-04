@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import re
 from typing import List, Optional
-from urllib.parse import quote
+from urllib.parse import quote, urljoin, urlparse
+from xml.etree import ElementTree
 
 from app.browser.navigation import NavigationEngine
 from app.cache.manager import cache_manager
@@ -16,34 +18,74 @@ from app.utils.logger import logger
 class PICTLiveClient:
     """Live PICT Live client with bounded concurrency and TTL caching."""
 
-    URLS_KEY = "pict-live:experience-urls:v1"
-    DATA_KEY = "pict-live:experiences:v3"
-    PROFILE_KEY = "pict-live:profile:v1:"
-
     def __init__(self) -> None:
         self.base_url = settings.pict_live_base_url.rstrip("/")
+        parsed = urlparse(self.base_url)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("PICT_LIVE_BASE_URL must be a valid http(s) URL.")
+        self._scope = hashlib.sha1(self.base_url.casefold().encode("utf-8")).hexdigest()[:12]
+        self.urls_key = f"pict-live:experience-urls:v2:{self._scope}"
+        self.data_key = f"pict-live:experiences:v4:{self._scope}"
+        self.profile_key_prefix = f"pict-live:profile:v2:{self._scope}:"
 
     async def _fetch(self, url: str) -> str:
         return await NavigationEngine.fetch_page_html(url)
 
+    @staticmethod
+    def _same_host(url: str, base_url: str) -> bool:
+        return urlparse(url).netloc.casefold() == urlparse(base_url).netloc.casefold()
+
+    async def _discover_from_sitemap(self, sitemap_url: str) -> set[str]:
+        discovered: set[str] = set()
+        queue = [sitemap_url]
+        seen: set[str] = set()
+
+        while queue and len(seen) < 10:
+            current = queue.pop(0)
+            if current in seen:
+                continue
+            seen.add(current)
+            if not self._same_host(current, self.base_url):
+                continue
+
+            try:
+                xml = await self._fetch(current)
+                root = ElementTree.fromstring(xml)
+            except Exception as exc:
+                logger.info(f"Could not parse sitemap {current}: {exc}")
+                continue
+
+            namespace = ""
+            if root.tag.startswith("{"):
+                namespace = root.tag.split("}", 1)[0] + "}"
+
+            if root.tag.endswith("sitemapindex"):
+                for node in root.findall(f"{namespace}sitemap/{namespace}loc"):
+                    child = (node.text or "").strip()
+                    if child and self._same_host(child, self.base_url):
+                        queue.append(child)
+                continue
+
+            for node in root.findall(f"{namespace}url/{namespace}loc"):
+                url = (node.text or "").strip().rstrip("/")
+                if "/single/" in url and self._same_host(url, self.base_url):
+                    discovered.add(url)
+
+        return discovered
+
     async def discover_urls(self, force_refresh: bool = False) -> List[str]:
         if not force_refresh:
-            cached = await cache_manager.get(self.URLS_KEY)
-            if cached:
-                return cached
+            cached = await cache_manager.get(self.urls_key)
+            if cached is not None:
+                return list(cached)
 
-        urls = set()
-        seeds = [f"{self.base_url}/", f"{self.base_url}/feed", f"{self.base_url}/companies"]
+        urls = await self._discover_from_sitemap(f"{self.base_url}/sitemap.xml")
 
-        try:
-            sitemap = await self._fetch(f"{self.base_url}/sitemap.xml")
-            for match in re.findall(r"<loc>\s*(.*?)\s*</loc>", sitemap, re.I | re.S):
-                url = match.strip().rstrip("/")
-                if "/single/" in url:
-                    urls.add(url)
-        except Exception as exc:
-            logger.info(f"No usable sitemap: {exc}")
-
+        seeds = [
+            f"{self.base_url}/",
+            f"{self.base_url}/feed",
+            f"{self.base_url}/companies",
+        ]
         for seed in seeds:
             try:
                 html = await self._fetch(seed)
@@ -52,34 +94,67 @@ class PICTLiveClient:
                 logger.warning(f"Discovery failed for {seed}: {exc}")
 
         result = sorted(urls)
-        await cache_manager.set(self.URLS_KEY, result)
+        if result:
+            await cache_manager.set(self.urls_key, result)
         return result
 
     async def get_all_interviews(self, force_refresh: bool = False) -> List[Interview]:
         if not force_refresh:
-            cached = await cache_manager.get(self.DATA_KEY)
-            if cached:
+            cached = await cache_manager.get(self.data_key)
+            if cached is not None:
                 return [Interview.model_validate(item) for item in cached]
 
         urls = await self.discover_urls(force_refresh=force_refresh)
+        if not urls:
+            logger.warning("No live PICT experience URLs were discovered.")
+            return []
+
         semaphore = asyncio.Semaphore(max(1, settings.max_concurrent_tabs))
+        failures = 0
 
         async def load(url: str) -> Optional[Interview]:
+            nonlocal failures
             async with semaphore:
                 try:
                     html = await self._fetch(url)
-                    return ExtractorEngine.parse_interview_page(html, url)
+                    item = ExtractorEngine.parse_interview_page(html, url)
+                    if item is None:
+                        failures += 1
+                    return item
                 except Exception as exc:
+                    failures += 1
                     logger.warning(f"Live fetch failed for {url}: {exc}")
                     return None
 
         parsed = await asyncio.gather(*(load(url) for url in urls))
-        interviews = [item for item in parsed if item is not None]
-        await cache_manager.set(self.DATA_KEY, [item.model_dump() for item in interviews])
+        unique: dict[str, Interview] = {}
+        for item in parsed:
+            if item is not None:
+                unique[item.source_url] = item
+        interviews = list(unique.values())
+
+        if failures == 0:
+            await cache_manager.set(
+                self.data_key,
+                [item.model_dump() for item in interviews],
+            )
+        else:
+            logger.warning(
+                f"Live crawl completed with {failures}/{len(urls)} failures; "
+                "partial data will not replace the cache."
+            )
+
         logger.info(f"Loaded {len(interviews)} live PICT experiences")
         return interviews
 
-    async def find_interviews(self, company: Optional[str] = None, role: Optional[str] = None) -> List[Interview]:
+    async def find_interviews(
+        self, company: Optional[str] = None, role: Optional[str] = None
+    ) -> List[Interview]:
+        if company is not None and not company.strip():
+            return []
+        if role is not None and not role.strip():
+            return []
+
         interviews = await self.get_all_interviews()
         if company:
             needle = company.strip().casefold()
@@ -90,28 +165,31 @@ class PICTLiveClient:
         return interviews
 
     async def get_profile(self, username_or_email: str) -> Profile:
-        key = self.PROFILE_KEY + username_or_email.strip().casefold()
+        value = username_or_email.strip()
+        if not value:
+            raise ValueError("username_or_email cannot be empty.")
+
+        key = self.profile_key_prefix + value.casefold()
         cached = await cache_manager.get(key)
-        if cached:
+        if cached is not None:
             return Profile.model_validate(cached)
 
         interviews = await self.get_all_interviews()
-        needle = username_or_email.strip().casefold()
-        matches = [
-            x for x in interviews
-            if x.author and needle in x.author.casefold()
-        ]
+        needle = value.casefold()
+        exact_matches = [x for x in interviews if x.author and x.author.casefold() == needle]
+        partial_matches = [x for x in interviews if x.author and needle in x.author.casefold()]
+        matches = exact_matches or partial_matches
 
         profile_url = None
-        if "@" in username_or_email:
-            profile_url = f"{self.base_url}/profile/public/{quote(username_or_email.strip(), safe='')}"
-        elif matches:
-            profile_url = matches[0].author_profile_url
+        if "@" in value:
+            profile_url = f"{self.base_url}/profile/public/{quote(value, safe='')}"
+        elif matches and matches[0].author_profile_url:
+            profile_url = urljoin(f"{self.base_url}/", matches[0].author_profile_url)
 
         if profile_url:
             try:
                 html = await self._fetch(profile_url)
-                profile = ExtractorEngine.parse_profile(html, username_or_email)
+                profile = ExtractorEngine.parse_profile(html, value)
                 profile.experience_count = len(matches)
                 await cache_manager.set(key, profile.model_dump())
                 return profile
@@ -120,17 +198,20 @@ class PICTLiveClient:
 
         if not matches:
             return Profile(
-                name=username_or_email,
-                email=username_or_email if "@" in username_or_email else None,
+                name=value,
+                email=value if "@" in value else None,
                 experience_count=0,
             )
 
-        first = matches[0]
+        names = {x.author for x in matches if x.author}
+        branches = {x.branch for x in matches if x.branch}
+        cgpas = {x.cgpa for x in matches if x.cgpa is not None}
+
         profile = Profile(
-            name=first.author or username_or_email,
-            branch=first.branch,
-            cgpa=first.cgpa,
-            email=username_or_email if "@" in username_or_email else None,
+            name=next(iter(names)) if len(names) == 1 else (matches[0].author or value),
+            branch=next(iter(branches)) if len(branches) == 1 else None,
+            cgpa=next(iter(cgpas)) if len(cgpas) == 1 else None,
+            email=value if "@" in value else None,
             experience_count=len(matches),
         )
         await cache_manager.set(key, profile.model_dump())
