@@ -5,6 +5,7 @@ from app.browser.navigation import NavigationEngine
 from app.cache.manager import CacheManager
 from app.models.schemas import Interview
 from app.parser.extractor import ExtractorEngine
+from app.services.compare import AnalyticsService
 from app.services.search import SearchEngine
 from app.services.summarizer import SummarizerService
 from app.tools.mcp_tools import register_tools
@@ -158,6 +159,58 @@ def test_blank_search_inputs_never_match_everything():
 def test_navigation_rejects_external_hosts():
     assert NavigationEngine._is_allowed_url("https://www.pict.live/single/example")
     assert not NavigationEngine._is_allowed_url("https://example.com/single/example")
+
+
+def test_parser_rejects_external_canonical_and_profile_urls():
+    html = ACTUAL_LAYOUT_HTML.replace(
+        "https://www.pict.live/single/example-A1",
+        "https://evil.example/fake"
+    ).replace(
+        "/profile/public/candidate%40example.com",
+        "https://evil.example/profile"
+    )
+    exp = ExtractorEngine.parse_interview_page(
+        html, "https://www.pict.live/single/example-A1"
+    )
+    assert exp is not None
+    assert exp.source_url == "https://www.pict.live/single/example-A1"
+    assert exp.author_profile_url is None
+
+
+def test_technology_search_uses_round_content():
+    exp = Interview(
+        id="1",
+        source_url="https://www.pict.live/single/1",
+        company="Acme",
+        role="SDE",
+        rounds=[
+            {
+                "round_number": 1,
+                "round_name": "Technical Round",
+                "description": "The interview focused on Kubernetes debugging.",
+                "questions": [],
+            }
+        ],
+    )
+    assert SearchEngine([exp]).search_by_technology("Kubernetes") == [exp]
+
+
+def test_compare_companies_does_not_overwrite_when_names_resolve_to_same_company():
+    exp = Interview(
+        id="1",
+        source_url="https://www.pict.live/single/1",
+        company="BNY Mellon",
+        role="Intern",
+        rounds=[{
+            "round_number": 1,
+            "round_name": "Technical Round",
+            "description": "DSA",
+            "questions": [],
+        }],
+    )
+    result = AnalyticsService.compare_companies([exp], "BNY", "BNY Mellon")
+    assert set(result.metrics) == {"company_a", "company_b"}
+    assert set(result.asked_topics_comparison) == {"company_a", "company_b"}
 
 
 def test_summarizer_is_source_grounded():
