@@ -42,3 +42,37 @@ async def test_mcp_tools_register():
     tools = await mcp.list_tools()
     names = {tool.name for tool in tools}
     assert {"refresh_live_data", "search_company", "get_interview", "search_keyword", "extract_questions"} <= names
+
+ACTUAL_LAYOUT_HTML = """
+<html>
+<head><link rel="canonical" href="https://www.pict.live/single/example-A1"></head>
+<body>
+<a href="/profile/public/candidate%40gmail.com">Candidate Name</a>
+<h1>Interview Experience</h1>
+<a href="/profile/public/candidate%40gmail.com">Candidate Name</a>
+<div>Acme Corp</div>
+<div>Intern</div>
+<a href="/company/acme">Company page</a>
+<div>CS 2028</div>
+<div>Wednesday, May 6, 2026</div>
+<div>303 reads</div>
+<h3>Technical Interview Round 1</h3>
+<p>Discussed OOP and DBMS concepts.</p>
+<ul><li>Explain inheritance in OOP</li><li>What is relational integrity?</li></ul>
+</body>
+</html>
+"""
+
+def test_parser_matches_current_pict_header_layout():
+    exp = ExtractorEngine.parse_interview_page(
+        ACTUAL_LAYOUT_HTML, "https://www.pict.live/single/example-A1"
+    )
+    assert exp is not None
+    assert exp.company == "Acme Corp"
+    assert exp.role == "Intern"
+    assert exp.author == "Candidate Name"
+    assert exp.batch == "2028"
+    assert exp.branch == "CS"
+    assert exp.author_profile_url == "/profile/public/candidate%40gmail.com"
+    assert exp.reads == 303
+    assert "Explain inheritance in OOP" in exp.questions
