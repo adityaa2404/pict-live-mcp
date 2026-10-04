@@ -1,0 +1,29 @@
+version: '3.8'
+
+services:
+  mcp-server:
+    build: .
+    container_name: pict_live_mcp_server
+    restart: always
+    environment:
+      - PICT_LIVE_BASE_URL=https://pict.live
+      - HEADLESS=true
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - LOG_LEVEL=INFO
+    depends_on:
+      - redis
+    volumes:
+      - .:/app
+
+  redis:
+    image: redis:7-alpine
+    container_name: pict_live_redis
+    restart: always
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+
+volumes:
+  redis_data:
