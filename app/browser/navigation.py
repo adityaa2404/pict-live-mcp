@@ -40,6 +40,8 @@ class NavigationEngine:
                     wait_until="domcontentloaded",
                     timeout=settings.browser_timeout_ms,
                 )
+                if not NavigationEngine._is_allowed_url(page.url):
+                    raise ValueError("Navigation redirected outside the configured PICT Live host.")
 
                 try:
                     await page.wait_for_load_state("networkidle", timeout=5000)
