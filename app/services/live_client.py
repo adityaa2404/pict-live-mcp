@@ -27,6 +27,7 @@ class PICTLiveClient:
         self.urls_key = f"pict-live:experience-urls:v2:{self._scope}"
         self.data_key = f"pict-live:experiences:v4:{self._scope}"
         self.profile_key_prefix = f"pict-live:profile:v2:{self._scope}:"
+        self._crawl_lock = asyncio.Lock()
 
     async def _fetch(self, url: str) -> str:
         return await NavigationEngine.fetch_page_html(url)
@@ -40,7 +41,7 @@ class PICTLiveClient:
         queue = [sitemap_url]
         seen: set[str] = set()
 
-        while queue and len(seen) < 10:
+        while queue and len(seen) < 100:
             current = queue.pop(0)
             if current in seen:
                 continue
@@ -99,53 +100,57 @@ class PICTLiveClient:
         return result
 
     async def get_all_interviews(self, force_refresh: bool = False) -> List[Interview]:
-        if not force_refresh:
+        cached = await cache_manager.get(self.data_key)
+        if not force_refresh and cached is not None:
+            return [Interview.model_validate(item) for item in cached]
+
+        async with self._crawl_lock:
             cached = await cache_manager.get(self.data_key)
-            if cached is not None:
+            if not force_refresh and cached is not None:
                 return [Interview.model_validate(item) for item in cached]
 
-        urls = await self.discover_urls(force_refresh=force_refresh)
-        if not urls:
-            logger.warning("No live PICT experience URLs were discovered.")
-            return []
+            urls = await self.discover_urls(force_refresh=force_refresh)
+            if not urls:
+                logger.warning("No live PICT experience URLs were discovered.")
+                return []
 
-        semaphore = asyncio.Semaphore(max(1, settings.max_concurrent_tabs))
-        failures = 0
+            semaphore = asyncio.Semaphore(max(1, settings.max_concurrent_tabs))
+            failures = 0
 
-        async def load(url: str) -> Optional[Interview]:
-            nonlocal failures
-            async with semaphore:
-                try:
-                    html = await self._fetch(url)
-                    item = ExtractorEngine.parse_interview_page(html, url)
-                    if item is None:
+            async def load(url: str) -> Optional[Interview]:
+                nonlocal failures
+                async with semaphore:
+                    try:
+                        html = await self._fetch(url)
+                        item = ExtractorEngine.parse_interview_page(html, url)
+                        if item is None:
+                            failures += 1
+                        return item
+                    except Exception as exc:
                         failures += 1
-                    return item
-                except Exception as exc:
-                    failures += 1
-                    logger.warning(f"Live fetch failed for {url}: {exc}")
-                    return None
+                        logger.warning(f"Live fetch failed for {url}: {exc}")
+                        return None
 
-        parsed = await asyncio.gather(*(load(url) for url in urls))
-        unique: dict[str, Interview] = {}
-        for item in parsed:
-            if item is not None:
-                unique[item.source_url] = item
-        interviews = list(unique.values())
+            parsed = await asyncio.gather(*(load(url) for url in urls))
+            unique: dict[str, Interview] = {}
+            for item in parsed:
+                if item is not None:
+                    unique[item.source_url] = item
+            interviews = list(unique.values())
 
-        if failures == 0:
-            await cache_manager.set(
-                self.data_key,
-                [item.model_dump() for item in interviews],
-            )
-        else:
-            logger.warning(
-                f"Live crawl completed with {failures}/{len(urls)} failures; "
-                "partial data will not replace the cache."
-            )
+            if failures == 0:
+                await cache_manager.set(
+                    self.data_key,
+                    [item.model_dump() for item in interviews],
+                )
+            else:
+                logger.warning(
+                    f"Live crawl completed with {failures}/{len(urls)} failures; "
+                    "partial data will not replace the cache."
+                )
 
-        logger.info(f"Loaded {len(interviews)} live PICT experiences")
-        return interviews
+            logger.info(f"Loaded {len(interviews)} live PICT experiences")
+            return interviews
 
     async def find_interviews(
         self, company: Optional[str] = None, role: Optional[str] = None
