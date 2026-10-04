@@ -1,4 +1,5 @@
 from typing import Any, Dict, List, Optional
+
 from pydantic import BaseModel, Field
 
 
@@ -21,9 +22,9 @@ class RoundDetail(BaseModel):
 
 
 class Comment(BaseModel):
-    author: str
+    author: Optional[str] = None
     text: str
-    likes: int = 0
+    likes: Optional[int] = None
     timestamp: Optional[str] = None
 
 
