@@ -229,8 +229,7 @@ class ExtractorEngine:
         technologies = []
         for selector in [
             ".tech-tag",
-            ".chip",
-            ".badge",
+            ".technology",
             ".skill-tag",
             "[data-testid='technology']",
         ]:
@@ -329,7 +328,7 @@ class ExtractorEngine:
         for node in soup.select(".comment, .user-comment, [data-testid*='comment']"):
             text = ExtractorEngine._text(node)
             if text:
-                comments.append(Comment(author="PICT Live user", text=text))
+                comments.append(Comment(text=text))
 
         canonical = soup.select_one("link[rel='canonical']")
         source_url = (canonical.get("href") if canonical else source_url) or source_url
@@ -348,7 +347,7 @@ class ExtractorEngine:
             role=role,
             location=location,
             date=date,
-            published_at=date,
+            published_at=None,
             batch=batch,
             branch=branch,
             mode=mode,
