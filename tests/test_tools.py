@@ -41,7 +41,7 @@ ACTUAL_LAYOUT_HTML = """
   <link rel="canonical" href="https://www.pict.live/single/example-A1">
 </head>
 <body>
-  <a href="/profile/public/harshwardhan%40gmail.com">HP</a>
+  <a href="/profile/public/candidate%40example.com">HP</a>
   <h1>Interview Experience</h1>
   <a href="/profile/public/harshwardhan%40gmail.com">Harshwardhan Patil</a>
   <div>Siemens</div>
@@ -96,7 +96,7 @@ def test_parser_matches_current_pict_header_layout_without_avatar_leak():
     assert exp.batch == "2028"
     assert exp.branch == "CS"
     assert exp.author_profile_url == (
-        "https://www.pict.live/profile/public/harshwardhan%40gmail.com"
+        "https://www.pict.live/profile/public/candidate%40example.com"
     )
     assert exp.reads == 303
     assert exp.date == "Wednesday, May 6, 2026"
