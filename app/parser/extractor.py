@@ -11,18 +11,18 @@ from app.models.schemas import Comment, Interview, Profile, RoundDetail
 
 
 class ExtractorEngine:
-    """Pure HTML extraction. It never fabricates source values and never performs network I/O."""
+    """Pure HTML extraction. No network access and no fabricated source values."""
 
     @staticmethod
     def discover_experience_urls(html: str, base_url: str) -> List[str]:
         soup = BeautifulSoup(html, "lxml")
-        base_host = urlparse(base_url).netloc
+        host = urlparse(base_url).netloc
         found: List[str] = []
         seen = set()
         for anchor in soup.select("a[href]"):
             href = urljoin(base_url, anchor.get("href", ""))
             parsed = urlparse(href)
-            if parsed.netloc != base_host or not parsed.path.startswith("/single/"):
+            if parsed.netloc != host or not parsed.path.startswith("/single/"):
                 continue
             clean = href.split("#", 1)[0].split("?", 1)[0].rstrip("/")
             if clean not in seen:
@@ -37,17 +37,20 @@ class ExtractorEngine:
     @staticmethod
     def _label_value(soup: BeautifulSoup, label: str) -> Optional[str]:
         body = soup.get_text("\n", strip=True)
-        match = re.search(rf"(?im)^\s*{re.escape(label)}\s*:\s*(.+?)\s*$", body)
-        if match:
-            return match.group(1).strip()
-        match = re.search(rf"(?i)\b{re.escape(label)}\s*:\s*([^|\n]+)", body)
-        return match.group(1).strip() if match else None
+        patterns = [
+            rf"(?im)^\s*{re.escape(label)}\s*:\s*(.+?)\s*$",
+            rf"(?i)\b{re.escape(label)}\s*:\s*([^|\n]+)",
+        ]
+        for pattern in patterns:
+            match = re.search(pattern, body)
+            if match:
+                return match.group(1).strip()
+        return None
 
     @staticmethod
     def _first_match(soup: BeautifulSoup, selectors: List[str]) -> Optional[str]:
         for selector in selectors:
-            node = soup.select_one(selector)
-            value = ExtractorEngine._text(node)
+            value = ExtractorEngine._text(soup.select_one(selector))
             if value:
                 return value
         return None
@@ -58,8 +61,9 @@ class ExtractorEngine:
         seen = set()
         for item in items:
             value = re.sub(r"\s+", " ", item).strip()
-            if value and value.casefold() not in seen:
-                seen.add(value.casefold())
+            key = value.casefold()
+            if value and key not in seen:
+                seen.add(key)
                 result.append(value)
         return result
 
@@ -69,6 +73,85 @@ class ExtractorEngine:
             return None
         match = re.search(r"\b(\d(?:\.\d+)?)\s*(?:/\s*10)?\b", value)
         return float(match.group(1)) if match else None
+
+    @staticmethod
+    def _header_fallbacks(soup: BeautifulSoup, body: str):
+        lines = [line.strip() for line in body.splitlines() if line.strip()]
+        company = ExtractorEngine._label_value(soup, "Company")
+        role = ExtractorEngine._label_value(soup, "Role")
+        branch = ExtractorEngine._label_value(soup, "Branch")
+        batch = (
+            ExtractorEngine._label_value(soup, "Batch")
+            or ExtractorEngine._label_value(soup, "Batch/Year of Graduation")
+        )
+        mode = ExtractorEngine._label_value(soup, "Mode")
+        location = ExtractorEngine._label_value(soup, "Location")
+        author = ExtractorEngine._first_match(
+            soup, [".author-name", ".candidate-name", "[data-testid='author-name']"]
+        )
+
+        profile_author = None
+        profile_href = None
+        for anchor in soup.select("a[href*='/profile/'], a[href*='/user/']"):
+            value = ExtractorEngine._text(anchor)
+            href = anchor.get("href")
+            if value and value.casefold() not in {"profile", "user"}:
+                profile_author = value
+                profile_href = href
+                break
+        author = author or profile_author
+
+        header_index = next(
+            (i for i, line in enumerate(lines) if line.casefold() == "interview experience"),
+            None,
+        )
+        if header_index is None:
+            return company, role, branch, batch, mode, location, author, profile_href
+
+        window = lines[header_index + 1 : header_index + 12]
+        if not author and window:
+            author = window[0]
+
+        if profile_author and profile_author in window:
+            start = window.index(profile_author) + 1
+            candidates = window[start:]
+        else:
+            candidates = window[1:]
+
+        candidates = [
+            value for value in candidates
+            if value.casefold() not in {"company page", "read story"}
+            and not re.search(r"\b[\d,]+\s+reads?\b", value, re.I)
+            and not re.search(r"\b[\d,]+\s+min(?:ute)?s?\s+read\b", value, re.I)
+            and not re.search(
+                r"\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),\s+",
+                value,
+                re.I,
+            )
+        ]
+
+        company_role_candidates = [
+            value for value in candidates if not re.search(r"\b20\d{2}\b", value)
+        ]
+        if not company and company_role_candidates:
+            company = company_role_candidates[0]
+        if not role and len(company_role_candidates) > 1:
+            role = company_role_candidates[1]
+
+        batch_line = next(
+            (value for value in candidates if re.search(r"\b20\d{2}\b", value)),
+            None,
+        )
+        if batch_line:
+            year = re.search(r"\b(20\d{2})\b", batch_line)
+            if year and not batch:
+                batch = year.group(1)
+            if not branch:
+                branch_value = re.sub(r"\b20\d{2}\b", "", batch_line).strip(" |/-")
+                if branch_value:
+                    branch = branch_value
+
+        return company, role, branch, batch, mode, location, author, profile_href
 
     @staticmethod
     def parse_interview_page(html_content: str, source_url: str = "") -> Optional[Interview]:
@@ -81,31 +164,16 @@ class ExtractorEngine:
             return None
 
         body = soup.get_text("\n", strip=True)
-        company = ExtractorEngine._label_value(soup, "Company")
-        role = ExtractorEngine._label_value(soup, "Role")
-        branch = ExtractorEngine._label_value(soup, "Branch")
-        batch = (\n            ExtractorEngine._label_value(soup, "Batch")\n            or ExtractorEngine._label_value(soup, "Batch/Year of Graduation")\n        )
-        mode = ExtractorEngine._label_value(soup, "Mode")
-        location = ExtractorEngine._label_value(soup, "Location")
-        author = ExtractorEngine._first_match(
-            soup, [".author-name", ".candidate-name", "[data-testid='author-name']"]
-        )
-
-        if not author:
-            for anchor in soup.select("a[href*='/profile/'], a[href*='/user/']"):
-                value = ExtractorEngine._text(anchor)
-                if value and value.casefold() not in {"profile", "user"}:
-                    author = value
-                    break
-
-        if not company:
-            lines = [line.strip() for line in body.splitlines() if line.strip()]
-            for idx, line in enumerate(lines):
-                if line.casefold() == "interview experience" and idx + 2 < len(lines):
-                    company = lines[idx + 2]
-                    break
-
-        company = company or "Unknown"
+        (
+            company,
+            role,
+            branch,
+            batch,
+            mode,
+            location,
+            author,
+            author_profile_url,
+        ) = ExtractorEngine._header_fallbacks(soup, body)
 
         date = None
         for pattern in (
@@ -118,49 +186,58 @@ class ExtractorEngine:
                 break
 
         reads = None
-        match = re.search(r"([\d,]+)\s+reads?\b", body, re.I)
-        if match:
-            reads = int(match.group(1).replace(",", ""))
+        reads_match = re.search(r"([\d,]+)\s+reads?\b", body, re.I)
+        if reads_match:
+            reads = int(reads_match.group(1).replace(",", ""))
 
         technologies = []
-        for selector in [".tech-tag", ".chip", ".badge", ".skill-tag", "[data-testid='technology']"]:
+        for selector in [
+            ".tech-tag",
+            ".chip",
+            ".badge",
+            ".skill-tag",
+            "[data-testid='technology']",
+        ]:
             technologies.extend(ExtractorEngine._text(node) for node in soup.select(selector))
 
-        questions = []
-        for node in soup.select("li, .question, .asked-question"):
-            text = ExtractorEngine._text(node)
-            if "?" in text and 12 <= len(text) <= 600:
-                questions.append(text)
-
-        tips = []
-        headings = soup.find_all(re.compile(r"^h[1-6]$"))
-        for heading in headings:
-            heading_text = ExtractorEngine._text(heading).casefold()
-            if any(word in heading_text for word in ("tip", "advice", "takeaway", "suggestion")):
-                sibling = heading.find_next_sibling()
-                if sibling:
-                    tips.extend(ExtractorEngine._text(li) for li in sibling.select("li"))
-
+        round_heads = soup.find_all(re.compile(r"^h[1-6]$"))
         rounds: List[RoundDetail] = []
-        for index, heading in enumerate(headings):
-            heading_text = ExtractorEngine._text(heading)
-            if not re.search(r"\b(round|online assessment|oa|technical|hr|managerial|coding)\b", heading_text, re.I):
+        questions: List[str] = []
+
+        for heading in round_heads:
+            round_name = ExtractorEngine._text(heading)
+            if not re.search(
+                r"\b(round|online assessment|oa|technical|hr|managerial|coding|machine coding)\b",
+                round_name,
+                re.I,
+            ):
                 continue
 
             description_parts = []
-            questions_for_round = []
+            round_questions = []
             sibling = heading.find_next_sibling()
             steps = 0
-            while sibling is not None and steps < 12:
+
+            while sibling is not None and steps < 15:
                 if getattr(sibling, "name", None) in {"h1", "h2", "h3", "h4", "h5", "h6"}:
                     break
+
                 text = ExtractorEngine._text(sibling)
                 if text:
                     description_parts.append(text)
+
                 for li in sibling.select("li"):
                     li_text = ExtractorEngine._text(li)
-                    if "?" in li_text:
-                        questions_for_round.append(li_text)
+                    if 12 <= len(li_text) <= 600 and (
+                        "?" in li_text
+                        or re.search(
+                            r"\b(explain|what|how|difference|design|find|write|implement|calculate|reverse|detect|add)\b",
+                            li_text,
+                            re.I,
+                        )
+                    ):
+                        round_questions.append(li_text)
+
                 sibling = sibling.find_next_sibling()
                 steps += 1
 
@@ -169,29 +246,63 @@ class ExtractorEngine:
                 continue
 
             duration = None
-            duration_match = re.search(r"\b\d+\s*(?:mins?|minutes?|hours?|hrs?)\b", description, re.I)
+            duration_match = re.search(
+                r"\b\d+\s*(?:mins?|minutes?|hours?|hrs?)\b",
+                description,
+                re.I,
+            )
             if duration_match:
                 duration = duration_match.group(0)
 
             rounds.append(
                 RoundDetail(
                     round_number=len(rounds) + 1,
-                    round_name=heading_text,
+                    round_name=round_name,
                     duration=duration,
                     description=description[:4000],
-                    questions=ExtractorEngine._unique(questions_for_round),
+                    questions=ExtractorEngine._unique(round_questions),
                 )
             )
 
+        for node in soup.select(".question, .asked-question"):
+            text = ExtractorEngine._text(node)
+            if 12 <= len(text) <= 600:
+                questions.append(text)
+
+        for node in soup.select("li"):
+            text = ExtractorEngine._text(node)
+            if 12 <= len(text) <= 600 and (
+                "?" in text
+                or re.search(
+                    r"\b(explain|what|how|difference|design|find|write|implement|calculate|reverse|detect|add)\b",
+                    text,
+                    re.I,
+                )
+            ):
+                questions.append(text)
+
+        tips = []
+        for heading in soup.find_all(re.compile(r"^h[1-6]$")):
+            heading_text = ExtractorEngine._text(heading).casefold()
+            if any(word in heading_text for word in ("tip", "advice", "takeaway", "suggestion")):
+                sibling = heading.find_next_sibling()
+                if sibling:
+                    tips.extend(ExtractorEngine._text(li) for li in sibling.select("li"))
+
+        comments = []
+        for node in soup.select(".comment, .user-comment, [data-testid*='comment']"):
+            text = ExtractorEngine._text(node)
+            if text:
+                comments.append(Comment(author="PICT Live user", text=text))
+
         canonical = soup.select_one("link[rel='canonical']")
-        canonical_url = canonical.get("href") if canonical else source_url
-        source_url = canonical_url or source_url
+        source_url = (canonical.get("href") if canonical else source_url) or source_url
         stable_id = hashlib.sha1(source_url.encode("utf-8")).hexdigest()[:16]
 
         return Interview(
             id=f"pict-{stable_id}",
             source_url=source_url,
-            company=company,
+            company=company or "Unknown",
             role=role,
             location=location,
             date=date,
@@ -204,22 +315,29 @@ class ExtractorEngine:
             technologies=ExtractorEngine._unique(technologies),
             questions=ExtractorEngine._unique(questions + [q for item in rounds for q in item.questions]),
             tips=ExtractorEngine._unique(tips),
-            comments=[
-                Comment(author="PICT Live user", text=ExtractorEngine._text(node))
-                for node in soup.select(".comment, .user-comment, [data-testid*='comment']")
-                if ExtractorEngine._text(node)
-            ],
+            comments=comments,
             author=author,
+            author_profile_url=author_profile_url,
             reads=reads,
         )
 
     @staticmethod
     def parse_profile(html_content: str, username_or_email: str) -> Profile:
         soup = BeautifulSoup(html_content, "lxml")
+        body = soup.get_text("
+", strip=True)
+        name = ExtractorEngine._first_match(
+            soup, ["h1", ".profile-name", "[data-testid='profile-name']"]
+        )
+        email = (
+            username_or_email
+            if "@" in username_or_email
+            else ExtractorEngine._label_value(soup, "Email")
+        )
         return Profile(
-            name=ExtractorEngine._first_match(soup, ["h1", ".profile-name"]) or username_or_email,
+            name=name or username_or_email,
             college=ExtractorEngine._label_value(soup, "College"),
             branch=ExtractorEngine._label_value(soup, "Branch"),
             cgpa=ExtractorEngine._cgpa(ExtractorEngine._label_value(soup, "CGPA")),
-            email=username_or_email if "@" in username_or_email else None,
+            email=email,
         )
