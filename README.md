@@ -1,6 +1,6 @@
 # PICT Live MCP Server
 
-Live MCP access to the public PICT Interview Room at https://www.pict.live.
+Live MCP access to the public PICT Interview Room at https://www.pict.live. The server uses stdio MCP transport by default.
 
 ## Architecture
 
