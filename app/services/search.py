@@ -137,9 +137,13 @@ class SearchEngine:
         needle = _clean(tech).casefold()
         if not needle:
             return []
-        return [
-            x
-            for x in self.interviews
-            if any(needle in value.casefold() for value in x.technologies)
-            or any(needle in value.casefold() for value in x.questions)
-        ]
+
+        matches = []
+        for interview in self.interviews:
+            fields = list(interview.technologies) + list(interview.questions)
+            fields.extend(round_detail.round_name for round_detail in interview.rounds)
+            fields.extend(round_detail.description for round_detail in interview.rounds)
+            fields.extend(interview.tips)
+            if any(needle in value.casefold() for value in fields if value):
+                matches.append(interview)
+        return matches
