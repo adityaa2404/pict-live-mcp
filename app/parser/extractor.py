@@ -71,7 +71,7 @@ class ExtractorEngine:
     def _cgpa(value: Optional[str]) -> Optional[float]:
         if not value:
             return None
-        match = re.search(r"\b(\d(?:\.\d+)?)\s*(?:/\s*10)?\b", value)
+        match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(?:/\s*10)?\s*", value)
         return float(match.group(1)) if match else None
 
     @staticmethod
