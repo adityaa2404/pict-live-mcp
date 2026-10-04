@@ -324,8 +324,7 @@ class ExtractorEngine:
     @staticmethod
     def parse_profile(html_content: str, username_or_email: str) -> Profile:
         soup = BeautifulSoup(html_content, "lxml")
-        body = soup.get_text("
-", strip=True)
+        body = soup.get_text("\n", strip=True)
         name = ExtractorEngine._first_match(
             soup, ["h1", ".profile-name", "[data-testid='profile-name']"]
         )
