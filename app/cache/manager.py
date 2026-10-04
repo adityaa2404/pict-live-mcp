@@ -88,11 +88,11 @@ class CacheManager:
         if client is not None:
             try:
                 await client.setex(key, ttl_seconds, encoded)
-                return
             except Exception as exc:
                 logger.warning(f"Redis set failed ({exc}); falling back to memory.")
                 await self._drop_redis()
 
+        # Always keep a local copy so a later Redis outage does not force a fresh crawl.
         self._memory_cache[key] = (
             encoded,
             time.monotonic() + ttl_seconds,
