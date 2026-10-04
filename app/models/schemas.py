@@ -45,6 +45,7 @@ class Interview(BaseModel):
     tips: List[str] = Field(default_factory=list)
     comments: List[Comment] = Field(default_factory=list)
     author: Optional[str] = None
+    author_profile_url: Optional[str] = None
     offer_status: Optional[str] = None
     reads: Optional[int] = None
 
