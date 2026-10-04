@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from fastmcp import FastMCP
@@ -7,6 +8,17 @@ from app.services.compare import AnalyticsService
 from app.services.live_client import live_client
 from app.services.search import SearchEngine
 from app.services.summarizer import SummarizerService
+
+
+def _date_key(value: Optional[str]) -> datetime:
+    if not value:
+        return datetime.min
+    for fmt in ("%A, %B %d, %Y", "%B %d, %Y"):
+        try:
+            return datetime.strptime(value, fmt)
+        except ValueError:
+            continue
+    return datetime.min
 
 
 def register_tools(mcp: FastMCP) -> None:
@@ -27,7 +39,10 @@ def register_tools(mcp: FastMCP) -> None:
     @mcp.tool()
     async def get_candidate_interviews(candidate_name: str) -> List[Dict[str, Any]]:
         """Find current experiences authored by a candidate."""
-        return [x.model_dump() for x in SearchEngine(await data()).get_candidate_interviews(candidate_name)]
+        return [
+            x.model_dump()
+            for x in SearchEngine(await data()).get_candidate_interviews(candidate_name)
+        ]
 
     @mcp.tool()
     async def get_company_questions_by_topic(company: str, topic: str) -> Dict[str, Any]:
@@ -42,6 +57,8 @@ def register_tools(mcp: FastMCP) -> None:
     @mcp.tool()
     async def get_interview(company: str, role: str) -> Optional[Dict[str, Any]]:
         """Find an interview for a company and role; never returns an unrelated fallback."""
+        if not company.strip() or not role.strip():
+            return None
         matches = await live_client.find_interviews(company=company)
         needle = role.strip().casefold()
         exact = [x for x in matches if x.role and x.role.casefold() == needle]
@@ -52,12 +69,20 @@ def register_tools(mcp: FastMCP) -> None:
     @mcp.tool()
     async def get_profile(username_or_email: str) -> Dict[str, Any]:
         """Build a candidate profile only from live indexed source records."""
-        return (await live_client.get_profile(username_or_email)).model_dump()
+        value = username_or_email.strip()
+        if not value:
+            return {"error": "username_or_email cannot be empty."}
+        try:
+            return (await live_client.get_profile(value)).model_dump()
+        except ValueError as exc:
+            return {"error": str(exc)}
 
     @mcp.tool()
     async def get_comments(interview_id: str) -> List[Dict[str, Any]]:
         """Return comments parsed from a live experience."""
-        target = next((x for x in await data() if x.id == interview_id), None)
+        if not interview_id.strip():
+            return []
+        target = next((x for x in await data() if x.id == interview_id.strip()), None)
         return [x.model_dump() for x in target.comments] if target else []
 
     @mcp.tool()
@@ -73,18 +98,24 @@ def register_tools(mcp: FastMCP) -> None:
     @mcp.tool()
     async def compare_interviews(company_a: str, company_b: str) -> Dict[str, Any]:
         """Compare companies using observed live experience data only."""
-        return AnalyticsService.compare_companies(await data(), company_a, company_b).model_dump()
+        if not company_a.strip() or not company_b.strip():
+            return {"error": "Both company names are required."}
+        return AnalyticsService.compare_companies(
+            await data(), company_a, company_b
+        ).model_dump()
 
     @mcp.tool()
     async def latest_experiences(limit: int = 5) -> List[Dict[str, Any]]:
         """Return newest currently indexed experiences."""
         items = await data()
-        items.sort(key=lambda x: x.date or "", reverse=True)
-        return [x.model_dump() for x in items[:max(0, min(limit, 100))]]
+        items.sort(key=lambda x: _date_key(x.date), reverse=True)
+        return [x.model_dump() for x in items[: max(0, min(limit, 100))]]
 
     @mcp.tool()
     async def company_statistics(company: str) -> Dict[str, Any]:
         """Calculate statistics from observed live experiences."""
+        if not company.strip():
+            return {"error": "company is required."}
         return AnalyticsService.get_company_statistics(await data(), company).model_dump()
 
     @mcp.tool()
@@ -94,8 +125,10 @@ def register_tools(mcp: FastMCP) -> None:
 
     @mcp.tool()
     async def summarize_interview(interview_id: str) -> Dict[str, Any]:
-        """Summarize one current live experience without inventing missing source data."""
-        target = next((x for x in await data() if x.id == interview_id), None)
+        """Summarize one current live experience using only observed source data."""
+        if not interview_id.strip():
+            return {"error": "interview_id is required."}
+        target = next((x for x in await data() if x.id == interview_id.strip()), None)
         if not target:
             return {"error": "Interview not found", "interview_id": interview_id}
         return (await SummarizerService.summarize_interview(target)).model_dump()
@@ -103,5 +136,7 @@ def register_tools(mcp: FastMCP) -> None:
     @mcp.tool()
     async def extract_questions(interview_id: str) -> List[str]:
         """Return questions extracted from one current live experience."""
-        target = next((x for x in await data() if x.id == interview_id), None)
+        if not interview_id.strip():
+            return []
+        target = next((x for x in await data() if x.id == interview_id.strip()), None)
         return target.questions if target else []
