@@ -52,21 +52,22 @@ class AnalyticsService:
     ) -> ComparisonResult:
         stats_a = AnalyticsService.get_company_statistics(interviews, company_a)
         stats_b = AnalyticsService.get_company_statistics(interviews, company_b)
-        metrics = {
-            stats_a.company: stats_a.model_dump(
+
+        def metric(stats: CompanyStats) -> dict:
+            return stats.model_dump(
                 exclude={"company", "top_topics", "popular_roles"}
-            ),
-            stats_b.company: stats_b.model_dump(
-                exclude={"company", "top_topics", "popular_roles"}
-            ),
-        }
+            )
+
         return ComparisonResult(
             company_a=stats_a.company,
             company_b=stats_b.company,
-            metrics=metrics,
+            metrics={
+                "company_a": metric(stats_a),
+                "company_b": metric(stats_b),
+            },
             asked_topics_comparison={
-                stats_a.company: stats_a.top_topics,
-                stats_b.company: stats_b.top_topics,
+                "company_a": stats_a.top_topics,
+                "company_b": stats_b.top_topics,
             },
             summary=(
                 f"{stats_a.company}: {stats_a.total_interviews} live experiences; "
