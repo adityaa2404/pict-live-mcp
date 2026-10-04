@@ -1,4 +1,3 @@
-import os
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -20,8 +19,8 @@ class Settings(BaseSettings):
     redis_port: int = Field(default=6379, alias="REDIS_PORT")
     redis_db: int = Field(default=0, alias="REDIS_DB")
     cache_ttl_seconds: int = Field(default=900, alias="CACHE_TTL_SECONDS")
+    redis_retry_seconds: int = Field(default=10, alias="REDIS_RETRY_SECONDS")
 
-    gemini_api_key: str = Field(default="", alias="GEMINI_API_KEY")
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
 
 
