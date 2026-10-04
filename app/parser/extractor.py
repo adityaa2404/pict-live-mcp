@@ -331,12 +331,22 @@ class ExtractorEngine:
                 comments.append(Comment(text=text))
 
         canonical = soup.select_one("link[rel='canonical']")
-        source_url = (canonical.get("href") if canonical else source_url) or source_url
+        candidate_source_url = (
+            (canonical.get("href") if canonical else None) or source_url
+        )
+        source_host = urlparse(source_url).netloc.casefold()
+        if urlparse(candidate_source_url).netloc.casefold() == source_host:
+            source_url = candidate_source_url
+
         if not company:
             return None
 
         if author_profile_url:
-            author_profile_url = urljoin(source_url, author_profile_url)
+            resolved_profile_url = urljoin(source_url, author_profile_url)
+            if urlparse(resolved_profile_url).netloc.casefold() == source_host:
+                author_profile_url = resolved_profile_url
+            else:
+                author_profile_url = None
 
         stable_id = hashlib.sha1(source_url.encode("utf-8")).hexdigest()[:16]
 
