@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import re
 from typing import List, Optional
+from urllib.parse import quote
 
 from app.browser.navigation import NavigationEngine
 from app.cache.manager import cache_manager
@@ -96,14 +97,37 @@ class PICTLiveClient:
 
         interviews = await self.get_all_interviews()
         needle = username_or_email.strip().casefold()
-        matches = [x for x in interviews if x.author and needle in x.author.casefold()]
+        matches = [
+            x for x in interviews
+            if x.author and needle in x.author.casefold()
+        ]
+
+        profile_url = None
+        if "@" in username_or_email:
+            profile_url = f"{self.base_url}/profile/public/{quote(username_or_email.strip(), safe='')}"
+        elif matches:
+            profile_url = matches[0].author_profile_url
+
+        if profile_url:
+            try:
+                html = await self._fetch(profile_url)
+                profile = ExtractorEngine.parse_profile(html, username_or_email)
+                profile.experience_count = len(matches)
+                await cache_manager.set(key, profile.model_dump())
+                return profile
+            except Exception as exc:
+                logger.warning(f"Live profile fetch failed for {profile_url}: {exc}")
+
         if not matches:
-            return Profile(name=username_or_email, experience_count=0)
+            return Profile(
+                name=username_or_email,
+                email=username_or_email if "@" in username_or_email else None,
+                experience_count=0,
+            )
 
         first = matches[0]
         profile = Profile(
             name=first.author or username_or_email,
-            college="Pune Institute of Computer Technology (PICT)",
             branch=first.branch,
             cgpa=first.cgpa,
             email=username_or_email if "@" in username_or_email else None,
