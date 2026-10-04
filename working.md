@@ -18,7 +18,7 @@ The server reads the public PICT Interview Room at https://www.pict.live. Runtim
 12. latest_experiences - newest indexed experiences
 13. company_statistics - computed statistics from observed records
 14. search_keyword - BM25 search over live records
-15. summarize_interview - optional Gemini summary with factual fallback
+15. summarize_interview - deterministic, source-grounded summary
 16. extract_questions - questions from a live experience
 
 ## Local setup
@@ -39,7 +39,8 @@ Optional Redis:
 
 ## Cache and crawling
 
-Redis is preferred. If Redis is unavailable, the existing cache manager falls back to an in-memory TTL cache. Experience data is cached for CACHE_TTL_SECONDS.
+Redis is preferred. If Redis is unavailable, the cache manager falls back to an in-memory TTL cache and periodically retries Redis.
 
-Live discovery uses the public sitemap when available and supplements it with the home, feed, and company directory pages. Playwright concurrency is bounded by MAX_CONCURRENT_TABS.
+Experience data is cached for CACHE_TTL_SECONDS. A force refresh does not overwrite the cached dataset when the live crawl is incomplete.
 
+Live discovery uses the public sitemap when available and supplements it with the home, feed, and company directory pages. Playwright concurrency is bounded by MAX_CONCURRENT_TABS, and requests are restricted to the configured PICT Live host.
