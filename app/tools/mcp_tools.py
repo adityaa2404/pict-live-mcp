@@ -63,7 +63,8 @@ def register_tools(mcp: FastMCP) -> None:
         needle = role.strip().casefold()
         exact = [x for x in matches if x.role and x.role.casefold() == needle]
         partial = [x for x in matches if x.role and needle in x.role.casefold()]
-        result = exact[0] if exact else (partial[0] if partial else None)
+        candidates = exact or partial
+        result = max(candidates, key=lambda x: _date_key(x.date)) if candidates else None
         return result.model_dump() if result else None
 
     @mcp.tool()
@@ -131,7 +132,7 @@ def register_tools(mcp: FastMCP) -> None:
         target = next((x for x in await data() if x.id == interview_id.strip()), None)
         if not target:
             return {"error": "Interview not found", "interview_id": interview_id}
-        return (await SummarizerService.summarize_interview(target)).model_dump()
+        return SummarizerService.summarize_interview(target).model_dump()
 
     @mcp.tool()
     async def extract_questions(interview_id: str) -> List[str]:
