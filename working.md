@@ -1,46 +1,45 @@
-# PICT Live MCP Server — Operating Guide & Tool Catalog (`working.md`)
+# PICT Live MCP Server - Operating Guide
 
-Location: `D:\pict_live_mcp`
+The server reads the public PICT Interview Room at https://www.pict.live. Runtime interview data is discovered and fetched live; there is no mock interview dataset in the runtime path.
 
----
+## Tools
 
-## 🧰 Complete Catalog of All 15 MCP Tools
+1. refresh_live_data - force a fresh live crawl
+2. search_company - current experiences for a company
+3. get_candidate_interviews - experiences by author
+4. get_company_questions_by_topic - questions matching company and topic
+5. check_company_experience - company existence with safe fuzzy matching
+6. get_interview - company + role lookup without unrelated fallback
+7. get_profile - profile derived from indexed live experiences
+8. get_comments - comments parsed from a live experience
+9. search_role - role search
+10. search_technology - technology/topic search
+11. compare_interviews - compare observed live company data
+12. latest_experiences - newest indexed experiences
+13. company_statistics - computed statistics from observed records
+14. search_keyword - BM25 search over live records
+15. summarize_interview - optional Gemini summary with factual fallback
+16. extract_questions - questions from a live experience
 
-| # | Tool Name | Parameters | What It Does & Returns | Example Query Supported |
-|---|---|---|---|---|
-| 1 | `get_candidate_interviews` | `candidate_name: str` | Retrieves all interview experiences uploaded by a specific student across companies. | *"Get me Aditya's Barclays and Microsoft interviews"* |
-| 2 | `get_company_questions_by_topic` | `company: str, topic: str` | Filters and extracts questions asked at a target company for a specific topic/category. | *"Get me all DBMS questions asked for ProdNA"* / *"LeetCode questions for Mastercard"* |
-| 3 | `check_company_experience` | `company: str` | Checks if interview experiences exist for a company, supporting fuzzy matching for misspellings. | *"Is there any interview experience for vhsmo / procdna?"* |
-| 4 | `search_company` | `company: str` | Retrieves all interview experiences for a specified company (e.g. Google, Microsoft, Barclays, ProdNA). | *"Search Google interviews"* |
-| 5 | `get_interview` | `company: str, role: str` | Fetches a specific interview experience by company and role. | *"Get SDE interview at Microsoft"* |
-| 6 | `get_profile` | `username_or_email: str` | Retrieves candidate profile details (Name, Branch, CGPA, Placement stats). | *"Get candidate profile for Aditya"* |
-| 7 | `get_comments` | `interview_id: str` | Fetches student comments, upvotes, and discussion threads. | *"Get comments on pict-exp-001"* |
-| 8 | `search_role` | `role: str` | Searches interview experiences by job role keyword (`SDE`, `Backend`, `Security`, `ML`). | *"Search Backend roles"* |
-| 9 | `search_technology` | `tech: str` | Searches experiences matching tech topics (`Graph`, `DP`, `Redis`, `Java`, `DBMS`). | *"Search Redis experiences"* |
-| 10 | `compare_interviews` | `company_a: str, company_b: str` | Side-by-side comparison matrix (difficulty rating, rounds, topics, offer rate). | *"Compare Microsoft and Amazon"* |
-| 11 | `latest_experiences` | `limit: int` | Returns the newest interview experiences posted on PICT Live. | *"Show 5 latest experiences"* |
-| 12 | `company_statistics` | `company: str` | Calculates statistical overview for a company (total interviews, avg rounds, top 5 topics). | *"Statistics for Mastercard"* |
-| 13 | `search_keyword` | `query: str` | Performs natural language BM25 & fuzzy search across all titles, descriptions, and rounds. | *"Graph algorithms in coding rounds"* |
-| 14 | `summarize_interview` | `interview_id: str` | Uses AI (Gemini / Analytical Engine) to generate structured round-by-round summary and takeaways. | *"Summarize Microsoft interview"* |
-| 15 | `extract_questions` | `interview_id: str` | Extracts a clean, bulleted list of all technical and coding questions asked in an interview. | *"Extract all questions from Google interview"* |
+## Local setup
 
----
+    python -m venv .venv
+    .\.venv\Scripts\Activate.ps1
+    pip install -r requirements.txt
+    playwright install chromium
+    python main.py
 
-## 💻 Quick Reference Commands
+Tests:
 
-```powershell
-# 1. Open project directory
-cd D:\pict_live_mcp
+    python -m pytest tests/ -v
 
-# 2. Activate virtual environment
-.\venv\Scripts\Activate.ps1
+Optional Redis:
 
-# 3. Run MCP server locally (Claude Code / VS Code / Cursor)
-.\venv\Scripts\python.exe main.py
+    docker compose up redis -d
 
-# 4. Add to Claude Code CLI
-claude mcp add pict-live -- D:\pict_live_mcp\venv\Scripts\python.exe D:\pict_live_mcp\main.py
+## Cache and crawling
 
-# 5. Run Pytest Test Suite
-.\venv\Scripts\python.exe -m pytest tests/ -v
-```
+Redis is preferred. If Redis is unavailable, the existing cache manager falls back to an in-memory TTL cache. Experience data is cached for CACHE_TTL_SECONDS.
+
+Live discovery uses the public sitemap when available and supplements it with the home, feed, and company directory pages. Playwright concurrency is bounded by MAX_CONCURRENT_TABS.
+
