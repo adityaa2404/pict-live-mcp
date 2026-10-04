@@ -76,3 +76,12 @@ def test_parser_matches_current_pict_header_layout():
     assert exp.author_profile_url == "/profile/public/candidate%40gmail.com"
     assert exp.reads == 303
     assert "Explain inheritance in OOP" in exp.questions
+
+def test_parser_does_not_turn_eligibility_threshold_into_candidate_cgpa():
+    html = ACTUAL_LAYOUT_HTML.replace(
+        "<div>Acme Corp</div>",
+        "<div>Acme Corp</div><div>CGPA: 8 and above</div>"
+    )
+    exp = ExtractorEngine.parse_interview_page(html, "https://www.pict.live/single/example-A1")
+    assert exp is not None
+    assert exp.cgpa is None
