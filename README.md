@@ -1,6 +1,6 @@
 # PICT Live MCP Server
 
-Live MCP access to the public PICT Interview Room at https://www.pict.live.
+Live MCP access to the public PICT Interview Room at https://www.pict.live. The server uses stdio MCP transport by default.
 
 ## Architecture
 
@@ -47,10 +47,16 @@ Optional Redis:
 
 ## Data correctness
 
-The server does not invent CGPA, offer rate, difficulty, role, dates, or other source fields. If a field is not exposed by the source page, it remains null.
+PICT Live is treated as the source of truth. The server does not invent CGPA, offer rate, difficulty, role, dates, or other source fields. If a field is not exposed by the source page, it remains null.
 
 Analytics are computed only from records observed from the live site. The get_interview tool never falls back to an unrelated role.
 
+## Summarization
+
+summarize_interview is deterministic and source-grounded. It classifies extracted rounds and reports only details present in the live experience. It does not fabricate generic interview outcomes or recommendations.
+
 ## Responsible crawling
 
-The crawler uses bounded Playwright concurrency and a TTL cache to avoid repeatedly requesting the same public pages. Use a reasonable cache TTL and concurrency when deploying.
+The crawler uses bounded Playwright concurrency and a TTL cache to avoid repeatedly requesting the same public pages. Redis is preferred, with automatic in-memory fallback when Redis is unavailable.
+
+The crawler refuses navigation outside the configured PICT Live host.

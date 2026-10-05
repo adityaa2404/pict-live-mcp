@@ -35,16 +35,22 @@ class ExtractorEngine:
         return node.get_text(" ", strip=True) if node else ""
 
     @staticmethod
-    def _label_value(soup: BeautifulSoup, label: str) -> Optional[str]:
+    def _label_values(soup: BeautifulSoup, label: str) -> List[str]:
         body = soup.get_text("\n", strip=True)
-        patterns = [
-            rf"(?im)^\s*{re.escape(label)}\s*:\s*(.+?)\s*$",
-            rf"(?i)\b{re.escape(label)}\s*:\s*([^|\n]+)",
-        ]
-        for pattern in patterns:
-            match = re.search(pattern, body)
-            if match:
-                return match.group(1).strip()
+        pattern = rf"(?im)^\s*{re.escape(label)}\s*:\s*(.+?)\s*$"
+        return [match.group(1).strip() for match in re.finditer(pattern, body)]
+
+    @staticmethod
+    def _label_value(soup: BeautifulSoup, label: str) -> Optional[str]:
+        values = ExtractorEngine._label_values(soup, label)
+        return values[0] if values else None
+
+    @staticmethod
+    def _numeric_label_value(soup: BeautifulSoup, label: str) -> Optional[float]:
+        for value in ExtractorEngine._label_values(soup, label):
+            number = ExtractorEngine._cgpa(value)
+            if number is not None:
+                return number
         return None
 
     @staticmethod
@@ -77,80 +83,110 @@ class ExtractorEngine:
     @staticmethod
     def _header_fallbacks(soup: BeautifulSoup, body: str):
         lines = [line.strip() for line in body.splitlines() if line.strip()]
-        company = ExtractorEngine._label_value(soup, "Company")
-        role = ExtractorEngine._label_value(soup, "Role")
-        branch = ExtractorEngine._label_value(soup, "Branch")
-        batch = (
-            ExtractorEngine._label_value(soup, "Batch")
-            or ExtractorEngine._label_value(soup, "Batch/Year of Graduation")
-        )
-        mode = ExtractorEngine._label_value(soup, "Mode")
-        location = ExtractorEngine._label_value(soup, "Location")
-        author = ExtractorEngine._first_match(
-            soup, [".author-name", ".candidate-name", "[data-testid='author-name']"]
-        )
-
-        profile_author = None
-        profile_href = None
-        for anchor in soup.select("a[href*='/profile/'], a[href*='/user/']"):
-            value = ExtractorEngine._text(anchor)
-            href = anchor.get("href")
-            if value and value.casefold() not in {"profile", "user"}:
-                profile_author = value
-                profile_href = href
-                break
-        author = author or profile_author
-
+        h1 = soup.find("h1")
         header_index = next(
             (i for i, line in enumerate(lines) if line.casefold() == "interview experience"),
             None,
         )
-        if header_index is None:
-            return company, role, branch, batch, mode, location, author, profile_href
 
-        window = lines[header_index + 1 : header_index + 12]
-        if not author and window:
-            author = window[0]
-
-        if profile_author and profile_author in window:
-            start = window.index(profile_author) + 1
-            candidates = window[start:]
-        else:
-            candidates = window[1:]
-
-        candidates = [
-            value for value in candidates
-            if value.casefold() not in {"company page", "read story"}
-            and not re.search(r"\b[\d,]+\s+reads?\b", value, re.I)
-            and not re.search(r"\b[\d,]+\s+min(?:ute)?s?\s+read\b", value, re.I)
-            and not re.search(
-                r"\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),\s+",
-                value,
-                re.I,
-            )
-        ]
-
-        company_role_candidates = [
-            value for value in candidates if not re.search(r"\b20\d{2}\b", value)
-        ]
-        if not company and company_role_candidates:
-            company = company_role_candidates[0]
-        if not role and len(company_role_candidates) > 1:
-            role = company_role_candidates[1]
-
-        batch_line = next(
-            (value for value in candidates if re.search(r"\b20\d{2}\b", value)),
-            None,
+        author = ExtractorEngine._first_match(
+            soup, [".author-name", ".candidate-name", "[data-testid='author-name']"]
         )
-        if batch_line:
-            year = re.search(r"\b(20\d{2})\b", batch_line)
-            if year and not batch:
-                batch = year.group(1)
-            if not branch:
-                branch_value = re.sub(r"\b20\d{2}\b", "", batch_line).strip(" |/-")
-                if branch_value:
-                    branch = branch_value
+        profile_author = None
+        profile_href = None
 
+        if h1 is not None:
+            for anchor in h1.find_all_next("a", href=True):
+                href = anchor.get("href", "")
+                value = ExtractorEngine._text(anchor)
+                if not value or value.casefold() in {"profile", "user"}:
+                    continue
+                if "/profile/" in href or "/user/" in href:
+                    profile_author = value
+                    profile_href = href
+                    break
+
+        if header_index is not None:
+            window = lines[header_index + 1 : header_index + 12]
+            if not profile_author:
+                for value in window:
+                    if value:
+                        matching_anchor = next(
+                            (
+                                anchor for anchor in soup.select("a[href*='/profile/'], a[href*='/user/']")
+                                if ExtractorEngine._text(anchor) == value
+                                and ("/profile/" in anchor.get("href", "") or "/user/" in anchor.get("href", ""))
+                            ),
+                            None,
+                        )
+                        if matching_anchor is not None:
+                            profile_author = value
+                            profile_href = matching_anchor.get("href")
+                            break
+            if not author:
+                author = profile_author or (window[0] if window else None)
+
+            if author and author in window:
+                start = window.index(author) + 1
+                candidates = window[start:]
+            elif profile_author and profile_author in window:
+                start = window.index(profile_author) + 1
+                candidates = window[start:]
+            else:
+                candidates = window[1:]
+
+            candidates = [
+                value for value in candidates
+                if value.casefold() not in {"company page", "read story"}
+                and not re.search(r"\b[\d,]+\s+reads?\b", value, re.I)
+                and not re.search(r"\b[\d,]+\s+min(?:ute)?s?\s+read\b", value, re.I)
+                and not re.search(
+                    r"\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),\s+",
+                    value,
+                    re.I,
+                )
+            ]
+
+            company_role_candidates = [
+                value for value in candidates if not re.search(r"\b20\d{2}\b", value)
+            ]
+
+            header_company = company_role_candidates[0] if company_role_candidates else None
+            header_role = company_role_candidates[1] if len(company_role_candidates) > 1 else None
+
+            batch_line = next(
+                (value for value in candidates if re.search(r"\b20\d{2}\b", value)),
+                None,
+            )
+            header_batch = None
+            header_branch = None
+            if batch_line:
+                year = re.search(r"\b(20\d{2})\b", batch_line)
+                if year:
+                    header_batch = year.group(1)
+                    branch_value = re.sub(r"\b20\d{2}\b", "", batch_line).strip(" |/-")
+                    if branch_value:
+                        header_branch = branch_value
+
+            company = header_company or ExtractorEngine._label_value(soup, "Company")
+            role = header_role or ExtractorEngine._label_value(soup, "Role")
+            branch = header_branch or ExtractorEngine._label_value(soup, "Branch")
+            batch = (
+                header_batch
+                or ExtractorEngine._label_value(soup, "Batch")
+                or ExtractorEngine._label_value(soup, "Batch/Year of Graduation")
+            )
+        else:
+            company = ExtractorEngine._label_value(soup, "Company")
+            role = ExtractorEngine._label_value(soup, "Role")
+            branch = ExtractorEngine._label_value(soup, "Branch")
+            batch = (
+                ExtractorEngine._label_value(soup, "Batch")
+                or ExtractorEngine._label_value(soup, "Batch/Year of Graduation")
+            )
+
+        mode = ExtractorEngine._label_value(soup, "Mode")
+        location = ExtractorEngine._label_value(soup, "Location")
         return company, role, branch, batch, mode, location, author, profile_href
 
     @staticmethod
@@ -193,8 +229,7 @@ class ExtractorEngine:
         technologies = []
         for selector in [
             ".tech-tag",
-            ".chip",
-            ".badge",
+            ".technology",
             ".skill-tag",
             "[data-testid='technology']",
         ]:
@@ -293,24 +328,40 @@ class ExtractorEngine:
         for node in soup.select(".comment, .user-comment, [data-testid*='comment']"):
             text = ExtractorEngine._text(node)
             if text:
-                comments.append(Comment(author="PICT Live user", text=text))
+                comments.append(Comment(text=text))
 
         canonical = soup.select_one("link[rel='canonical']")
-        source_url = (canonical.get("href") if canonical else source_url) or source_url
+        candidate_source_url = (
+            (canonical.get("href") if canonical else None) or source_url
+        )
+        source_host = urlparse(source_url).netloc.casefold()
+        if urlparse(candidate_source_url).netloc.casefold() == source_host:
+            source_url = candidate_source_url
+
+        if not company:
+            return None
+
+        if author_profile_url:
+            resolved_profile_url = urljoin(source_url, author_profile_url)
+            if urlparse(resolved_profile_url).netloc.casefold() == source_host:
+                author_profile_url = resolved_profile_url
+            else:
+                author_profile_url = None
+
         stable_id = hashlib.sha1(source_url.encode("utf-8")).hexdigest()[:16]
 
         return Interview(
             id=f"pict-{stable_id}",
             source_url=source_url,
-            company=company or "Unknown",
+            company=company,
             role=role,
             location=location,
             date=date,
-            published_at=date,
+            published_at=None,
             batch=batch,
             branch=branch,
             mode=mode,
-            cgpa=ExtractorEngine._cgpa(ExtractorEngine._label_value(soup, "CGPA")),
+            cgpa=ExtractorEngine._numeric_label_value(soup, "CGPA"),
             rounds=rounds,
             technologies=ExtractorEngine._unique(technologies),
             questions=ExtractorEngine._unique(questions + [q for item in rounds for q in item.questions]),
@@ -324,8 +375,6 @@ class ExtractorEngine:
     @staticmethod
     def parse_profile(html_content: str, username_or_email: str) -> Profile:
         soup = BeautifulSoup(html_content, "lxml")
-        body = soup.get_text("
-", strip=True)
         name = ExtractorEngine._first_match(
             soup, ["h1", ".profile-name", "[data-testid='profile-name']"]
         )
@@ -338,6 +387,6 @@ class ExtractorEngine:
             name=name or username_or_email,
             college=ExtractorEngine._label_value(soup, "College"),
             branch=ExtractorEngine._label_value(soup, "Branch"),
-            cgpa=ExtractorEngine._cgpa(ExtractorEngine._label_value(soup, "CGPA")),
+            cgpa=ExtractorEngine._numeric_label_value(soup, "CGPA"),
             email=email,
         )

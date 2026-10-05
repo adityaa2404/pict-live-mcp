@@ -16,5 +16,5 @@ mcp = FastMCP(
 register_tools(mcp)
 
 if __name__ == "__main__":
-    logger.info("Starting PICT Live MCP Server")
-    mcp.run()
+    logger.info("Starting PICT Live MCP Server over stdio")
+    mcp.run(transport="stdio")
