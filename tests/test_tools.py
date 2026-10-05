@@ -97,7 +97,7 @@ def test_parser_matches_current_pict_header_layout_without_avatar_leak():
     assert exp.batch == "2028"
     assert exp.branch == "CS"
     assert exp.author_profile_url == (
-        "https://www.pict.live/profile/public/candidate%40example.com"
+        "https://www.pict.live/profile/public/harshwardhan%40gmail.com"
     )
     assert exp.reads == 303
     assert exp.date == "Wednesday, May 6, 2026"
@@ -166,7 +166,7 @@ def test_parser_rejects_external_canonical_and_profile_urls():
         "https://www.pict.live/single/example-A1",
         "https://evil.example/fake"
     ).replace(
-        "/profile/public/candidate%40example.com",
+        "/profile/public/harshwardhan%40gmail.com",
         "https://evil.example/profile"
     )
     exp = ExtractorEngine.parse_interview_page(
@@ -254,8 +254,8 @@ async def test_cache_preserves_falsey_values(monkeypatch):
 async def test_mcp_tools_register():
     mcp = FastMCP("Test")
     register_tools(mcp)
-    tools = await mcp.list_tools()
-    names = {tool.name for tool in tools}
+    tools = await mcp._tool_manager.get_tools()
+    names = set(tools)
     assert {
         "refresh_live_data",
         "search_company",
