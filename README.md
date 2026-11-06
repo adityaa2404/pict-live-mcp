@@ -30,7 +30,7 @@ The server:
 1. Starts a Python FastMCP server over stdio.
 2. Discovers public interview URLs from the pict.live sitemap, home/feed pages,
    and company directory pages.
-3. Opens allowed pict.live pages in headless Playwright Chromium.
+3. Opens allowed pict.live pages through the shared Crawl4AI Chromium runtime.
 4. Extracts interview, round, question, profile, and comment fields from the
    rendered HTML.
 5. Validates the extracted records with Pydantic models.
@@ -61,7 +61,7 @@ flowchart TD
     end
     subgraph Crawl["Crawling and Parsing"]
         Navigation["NavigationEngine"]
-        Browser["BrowserManager"]
+        Browser["Shared Crawl4AI runtime"]
         Chromium["Playwright Chromium"]
         Extractor["ExtractorEngine"]
     end
@@ -101,7 +101,7 @@ flowchart TD
 |---|---|---|---|
 | MCP runtime | Python | 3.12 container and CI target | Runs the server process |
 | MCP framework | FastMCP | 2.x | Registers tools and serves stdio MCP |
-| Browser automation | Playwright Chromium | 1.50 or newer | Renders public PICT pages |
+| Browser automation | Crawl4AI AsyncWebCrawler + Chromium | 0.9.5 or newer | Renders public pages for all sources |
 | HTML parsing | BeautifulSoup and lxml | 4.12 and 5.x or newer | Discovers URLs and extracts fields |
 | Data validation | Pydantic | 2.10 or newer | Validates interview and result models |
 | Search | rank-bm25 | 0.2 or newer | Ranks keyword searches |
@@ -194,7 +194,7 @@ From PowerShell:
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
-playwright install chromium
+crawl4ai-setup
 python main.py
 ```
 
@@ -277,7 +277,7 @@ app/services/live_client.py     Live discovery, crawling, and profile access
 app/services/search.py          Company, role, topic, candidate, and BM25 search
 app/services/compare.py         Statistics and company comparison
 app/services/summarizer.py      Deterministic source-grounded summaries
-app/browser/                    Playwright browser and navigation controls
+app/browser/                    Shared Crawl4AI runtime and navigation controls
 app/parser/extractor.py         HTML discovery and extraction
 app/cache/manager.py            Redis-first cache with memory fallback
 app/models/schemas.py           Pydantic source/result models
