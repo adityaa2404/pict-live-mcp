@@ -47,7 +47,7 @@ async def test_graph_expands_same_host_frontier_without_calling_llm(monkeypatch)
         "app.agent.placed27_graph.crawl4ai_runtime.fetch_html",
         fake_fetch_html,
     )
-    monkeypatch.setattr(settings, "local_llm_enabled", False)
+    monkeypatch.setattr(settings, "local_llm_enrichment_enabled", False)
 
     graph = build_placed27_graph()
     result = await graph.ainvoke(
