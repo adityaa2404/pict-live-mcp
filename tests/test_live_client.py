@@ -90,6 +90,31 @@ class MemoryCache:
         self.set_calls.append((key, saved, ttl))
 
 
+def test_company_directory_discovers_only_same_host_companies_with_interviews():
+    directory = """
+    <html><body>
+      <a href="/companies/phonepe">
+        <h2>PhonePe</h2><span>7 Interviews</span><span>View Details</span>
+      </a>
+      <a href="/companies/no-interviews">
+        <h2>No Interviews Ltd</h2><span>0 Interviews</span>
+      </a>
+      <a href="https://evil.example/companies/phonepe">
+        <h2>External</h2><span>9 Interviews</span>
+      </a>
+      <a href="/companies/phonepe?tab=interviews#top">
+        <h2>Duplicate PhonePe card</h2><span>7 Interviews</span>
+      </a>
+    </body></html>
+    """
+
+    urls = ExtractorEngine.discover_company_urls(
+        directory, "https://www.pict.live"
+    )
+
+    assert urls == ["https://www.pict.live/companies/phonepe"]
+
+
 def build_client(monkeypatch, cache, pages):
     client = PICTLiveClient()
     urls = list(pages)
@@ -122,6 +147,54 @@ def test_parser_accepts_current_pict_live_fresh_badge_layout():
     assert parsed.date == "Saturday, September 5, 2026"
     assert parsed.reads == 18
     assert "Explain topological sorting and its complexity." in parsed.questions
+
+
+@pytest.mark.asyncio
+async def test_discovery_follows_company_page_to_find_phonepe_not_in_sitemap(monkeypatch):
+    base = "https://www.pict.live"
+    company_url = f"{base}/companies/phonepe"
+    experience_url = f"{base}/single/harsh-lembhes-experience-at-phonepe-intern-2027-qW7F7p"
+    sitemap = """<?xml version="1.0" encoding="UTF-8"?>
+    <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>"""
+    company_directory = f"""
+    <html><body>
+      <a href="{company_url}">
+        <h2>PhonePe</h2><span>7 Interviews</span><span>View Details</span>
+      </a>
+      <a href="{base}/companies/no-interviews">
+        <h2>Other Company</h2><span>0 Interviews</span>
+      </a>
+    </body></html>
+    """
+    company_detail = f'<html><body><a href="{experience_url}">PhonePe Intern</a></body></html>'
+    responses = {
+        f"{base}/sitemap.xml": sitemap,
+        f"{base}/": "<html><body>Home</body></html>",
+        f"{base}/feed": "<html><body>Feed</body></html>",
+        f"{base}/companies": company_directory,
+        company_url: company_detail,
+    }
+
+    async def fetch(url):
+        if url == experience_url:
+            return PHONEPE_CURRENT_LAYOUT_HTML
+        if url not in responses:
+            raise AssertionError(f"Unexpected URL requested by crawler: {url}")
+        return responses[url]
+
+    cache = MemoryCache()
+    client = PICTLiveClient()
+    monkeypatch.setattr("app.services.live_client.cache_manager", cache)
+    monkeypatch.setattr(client, "_fetch", AsyncMock(side_effect=fetch))
+    monkeypatch.setattr(settings, "max_concurrent_tabs", 2)
+
+    discovered = await client.discover_urls(force_refresh=True)
+    interviews = await client.get_all_interviews()
+
+    assert discovered == [experience_url]
+    assert len(interviews) == 1
+    assert interviews[0].company == "PhonePe"
+    assert interviews[0].source_url == experience_url
 
 
 @pytest.mark.asyncio
