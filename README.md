@@ -1,62 +1,252 @@
 # PICT Live MCP Server
 
-Live MCP access to the public PICT Interview Room at https://www.pict.live. The server uses stdio MCP transport by default.
+An independent hobby project that exposes the public PICT Interview Room
+([pict.live](https://www.pict.live)) through the Model Context Protocol (MCP).
+It lets an MCP client such as VS Code Copilot Chat search and inspect current
+public interview experiences without maintaining a hardcoded interview
+dataset.
+
+## Important attribution and disclaimer
+
+This project is not owned, operated, sponsored, or endorsed by PICT or
+pict.live.
+
+All interview experiences, questions, answers, profile information, comments,
+company names, branding, and other source content belong to **pict.live and
+the users who posted that content**. This repository does not claim ownership
+of that data. It only provides a hobby-built MCP integration that reads
+publicly available pages from pict.live at runtime.
+
+Please treat pict.live as the source of truth and follow its terms, usage
+policies, and applicable laws when running this project. The project author is
+not responsible for the accuracy, availability, completeness, or continued
+publication of any source content. Interview experiences are personal reports,
+not official company statements or guarantees about an interview process.
+
+## What this server does
+
+The server:
+
+1. Starts a Python FastMCP server over stdio.
+2. Discovers public interview URLs from the pict.live sitemap, home/feed pages,
+   and company directory pages.
+3. Opens allowed pict.live pages in headless Playwright Chromium.
+4. Extracts interview, round, question, profile, and comment fields from the
+   rendered HTML.
+5. Validates the extracted records with Pydantic models.
+6. Caches the live index using Redis when available, with an in-memory TTL
+   fallback.
+7. Provides search, analytics, profile, question, and source-grounded
+   summarization tools through MCP.
+
+The server does not invent missing source values. If a value is not available
+on the source page, it remains absent or `null` in the returned data.
 
 ## Architecture
 
-MCP client -> FastMCP -> live client -> Redis/in-memory TTL cache -> Playwright Chromium -> pict.live -> HTML extractor -> Pydantic -> MCP response.
+```text
+MCP client
+    |
+    | stdio MCP messages
+    v
+FastMCP server (main.py)
+    |
+    +-- 16 registered MCP tools
+    |
+    +-- PICTLiveClient
+    |       |
+    |       +-- CacheManager -> Redis or in-memory TTL cache
+    |       |
+    |       +-- NavigationEngine
+    |               |
+    |               +-- BrowserManager -> Playwright Chromium
+    |                                       |
+    |                                       +-- pict.live public pages
+    |
+    +-- ExtractorEngine -> Pydantic Interview/Profile models
+    |
+    +-- SearchEngine, AnalyticsService, SummarizerService
+```
 
-The runtime does not use a hardcoded interview dataset. Experience URLs are discovered from the live site's sitemap and public home/feed/company pages, then rendered and parsed.
+### How data is fetched
 
-## Tools
+The live crawl is implemented in
+[`app/services/live_client.py`](./app/services/live_client.py):
 
-- refresh_live_data
-- search_company
-- get_candidate_interviews
-- get_company_questions_by_topic
-- check_company_experience
-- get_interview
-- get_profile
-- get_comments
-- search_role
-- search_technology
-- compare_interviews
-- latest_experiences
-- company_statistics
-- search_keyword
-- summarize_interview
-- extract_questions
+- The configured base URL defaults to `https://www.pict.live`.
+- Sitemap discovery starts at `/sitemap.xml` and follows same-host sitemap
+  indexes.
+- The server also checks the public home page, `/feed`, and `/companies`
+  pages for experience links.
+- Company directory links that advertise interviews are opened to find
+  additional experience pages.
+- Only same-host URLs are allowed. Navigation outside the configured
+  pict.live host is rejected.
+- `NavigationEngine` uses bounded Playwright page concurrency, waits for
+  page content, retries transient navigation failures, and returns rendered
+  HTML.
+- `ExtractorEngine` parses the HTML with BeautifulSoup and lxml.
+- Extracted values are validated as `Interview`, `RoundDetail`, `Profile`,
+  and `Comment` models in
+  [`app/models/schemas.py`](./app/models/schemas.py).
+- A normal request uses the cached index when available. The
+  `refresh_live_data` tool forces a fresh crawl.
 
-## Local setup
+### Caching
 
-PowerShell:
+[`CacheManager`](./app/cache/manager.py) prefers Redis for shared TTL JSON
+cache data. It always keeps a local in-memory copy so the server can continue
+using previously loaded data when Redis is unavailable. Redis is optional for
+local development; without it, the in-memory fallback is used.
 
-    python -m venv .venv
-    .\.venv\Scripts\Activate.ps1
-    pip install -r requirements.txt
-    playwright install chromium
-    python main.py
+The crawler uses bounded concurrency and caching to avoid repeatedly fetching
+the same public pages. It is not a mirror or a permanent archive of pict.live.
 
-Tests:
+## Exposed MCP tools
 
-    python -m pytest tests/ -v
+The server exposes exactly 16 tools through
+[`app/tools/mcp_tools.py`](./app/tools/mcp_tools.py).
 
-Optional Redis:
+| Tool | Arguments | Description |
+|---|---|---|
+| `refresh_live_data` | None | Force a fresh crawl and return the number of loaded experiences. |
+| `search_company` | `company` | Find current experiences for a company using exact, partial, or close matching. |
+| `get_candidate_interviews` | `candidate_name` | Find experiences authored by a candidate. |
+| `get_company_questions_by_topic` | `company`, `topic` | Return source questions matching a company and topic. |
+| `check_company_experience` | `company` | Check whether the live index contains a company and report roles and authors. |
+| `get_interview` | `company`, `role` | Return the newest matching interview for the requested company and role; it does not return an unrelated fallback. |
+| `get_profile` | `username_or_email` | Build a candidate profile from live indexed source records and a public profile page when available. |
+| `get_comments` | `interview_id` | Return comments parsed from one live experience. |
+| `search_role` | `role` | Search current experiences by role. |
+| `search_technology` | `tech` | Search technologies, topics, round names, descriptions, and tips. |
+| `compare_interviews` | `company_a`, `company_b` | Compare observed experience counts, average rounds, and available topics. |
+| `latest_experiences` | `limit` optional | Return the newest indexed experiences, capped at 100 results. |
+| `company_statistics` | `company` | Calculate observed statistics for a company. Unknown fields remain unavailable rather than being guessed. |
+| `search_keyword` | `query` | Run BM25 keyword search over indexed source content. |
+| `summarize_interview` | `interview_id` | Produce a deterministic summary based only on extracted rounds, tips, and questions. |
+| `extract_questions` | `interview_id` | Return questions extracted from one current experience. |
 
-    docker compose up redis -d
+### Tool behavior and data correctness
 
-## Data correctness
+- Search and analytics operate only on records observed from pict.live.
+- `get_interview` requires the requested company and role to match; it does
+  not silently substitute another role.
+- `summarize_interview` is source-grounded and deterministic. It does not
+  generate an invented outcome, recommendation, difficulty, or offer result.
+- Offer rates, difficulty, CGPA, dates, roles, and other fields are reported
+  only when supported by the live source data.
+- Empty or invalid required inputs return the tool's documented empty or error
+  response rather than causing an unrelated search.
 
-PICT Live is treated as the source of truth. The server does not invent CGPA, offer rate, difficulty, role, dates, or other source fields. If a field is not exposed by the source page, it remains null.
+## Requirements
 
-Analytics are computed only from records observed from the live site. The get_interview tool never falls back to an unrelated role.
+- Python 3.12 or newer
+- Chromium installed through Playwright
+- Redis 7 or newer is optional
+- An MCP-compatible client
 
-## Summarization
+## Local setup on Windows
 
-summarize_interview is deterministic and source-grounded. It classifies extracted rounds and reports only details present in the live experience. It does not fabricate generic interview outcomes or recommendations.
+From PowerShell:
 
-## Responsible crawling
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+playwright install chromium
+python main.py
+```
 
-The crawler uses bounded Playwright concurrency and a TTL cache to avoid repeatedly requesting the same public pages. Redis is preferred, with automatic in-memory fallback when Redis is unavailable.
+The server uses stdio, so it normally stays running as a child process of the
+MCP client rather than exposing an HTTP port.
 
-The crawler refuses navigation outside the configured PICT Live host.
+### VS Code MCP configuration
+
+Add a server entry to `.mcp.json`. Update the paths for your local Python
+environment:
+
+```json
+{
+  "mcpServers": {
+    "pict-live": {
+      "type": "stdio",
+      "command": "D:\\path\\to\\pict-live-mcp\\venv\\Scripts\\python.exe",
+      "args": [
+        "D:\\path\\to\\pict-live-mcp\\main.py"
+      ]
+    }
+  }
+}
+```
+
+The checked-in local configuration is
+[`.mcp.json`](./.mcp.json). It contains machine-specific paths and may need to
+be adjusted on another computer.
+
+## Optional Redis setup
+
+To run Redis with Docker Compose:
+
+```powershell
+docker compose up redis -d
+```
+
+The full Compose setup starts both the MCP server and Redis:
+
+```powershell
+docker compose up --build
+```
+
+The container configuration is in [`docker-compose.yml`](./docker-compose.yml).
+The server is configured to use `redis` as the Redis hostname inside Compose.
+
+## Configuration
+
+Configuration is loaded from environment variables or an optional `.env` file.
+See [`.env.example`](./.env.example):
+
+| Variable | Default | Description |
+|---|---|---|
+| `PICT_LIVE_BASE_URL` | `https://www.pict.live` | Allowed source host and crawl base URL. |
+| `HEADLESS` | `true` | Run Chromium headlessly. |
+| `BROWSER_TIMEOUT_MS` | `30000` | Playwright navigation timeout. |
+| `MAX_CONCURRENT_TABS` | `5` | Maximum concurrent browser pages. |
+| `REDIS_HOST` | `localhost` | Redis hostname. |
+| `REDIS_PORT` | `6379` | Redis port. |
+| `REDIS_DB` | `0` | Redis database number. |
+| `CACHE_TTL_SECONDS` | `900` | TTL for a complete live index. |
+| `REDIS_RETRY_SECONDS` | `10` | Delay before retrying unavailable Redis. |
+| `LOG_LEVEL` | `INFO` | Application log level. |
+
+## Testing
+
+```powershell
+python -m pytest tests/ -v
+```
+
+The CI workflow also compiles the source, checks dependencies, and runs the
+test suite. See [`.github/workflows/ci.yml`](./.github/workflows/ci.yml).
+
+## Project structure
+
+```text
+main.py                         FastMCP stdio entrypoint
+app/tools/mcp_tools.py          MCP tool registration and handlers
+app/services/live_client.py     Live discovery, crawling, and profile access
+app/services/search.py          Company, role, topic, candidate, and BM25 search
+app/services/compare.py         Statistics and company comparison
+app/services/summarizer.py      Deterministic source-grounded summaries
+app/browser/                    Playwright browser and navigation controls
+app/parser/extractor.py         HTML discovery and extraction
+app/cache/manager.py            Redis-first cache with memory fallback
+app/models/schemas.py           Pydantic source/result models
+docker-compose.yml              Optional MCP server and Redis services
+```
+
+## Hobby-project scope
+
+This repository is intended for learning, experimentation, and personal use
+with MCP and live public web data. It is not an official PICT application, an
+employment service, a data export, or a replacement for pict.live. Please
+direct users to the original source pages when sharing an experience and
+credit the original authors and pict.live.

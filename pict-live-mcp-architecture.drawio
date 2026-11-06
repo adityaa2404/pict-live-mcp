@@ -1,0 +1,263 @@
+<mxfile host="app.diagrams.net" modified="2026-11-06T16:45:00.000Z" agent="Copilot SDK in VS Code" version="24.7.17" type="device">
+  <diagram id="system-architecture" name="System Architecture">
+    <mxGraphModel dx="1600" dy="1000" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="1000" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+
+        <mxCell id="clientGroup" value="MCP Client" style="swimlane;html=1;rounded=1;horizontal=0;fillColor=#e8f0fe;strokeColor=#5b9bd5;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="80" width="220" height="180" as="geometry"/>
+        </mxCell>
+        <mxCell id="vscode" value="VS Code Copilot Chat" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#5b9bd5;" vertex="1" parent="clientGroup">
+          <mxGeometry x="25" y="55" width="170" height="55" as="geometry"/>
+        </mxCell>
+        <mxCell id="mcpConfig" value=".mcp.json&lt;br&gt;pict-live server entry" style="shape=note;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="clientGroup">
+          <mxGeometry x="25" y="120" width="170" height="45" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="runtimeGroup" value="Python MCP Runtime" style="swimlane;html=1;rounded=1;horizontal=0;fillColor=#e2f0d9;strokeColor=#70ad47;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="330" y="40" width="570" height="500" as="geometry"/>
+        </mxCell>
+        <mxCell id="stdio" value="stdio transport" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#70ad47;" vertex="1" parent="runtimeGroup">
+          <mxGeometry x="25" y="45" width="150" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="main" value="main.py&lt;br&gt;FastMCP server" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#70ad47;" vertex="1" parent="runtimeGroup">
+          <mxGeometry x="205" y="45" width="165" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="tools" value="app.tools.mcp_tools&lt;br&gt;16 registered tools" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#70ad47;" vertex="1" parent="runtimeGroup">
+          <mxGeometry x="395" y="45" width="150" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="liveClient" value="PICTLiveClient&lt;br&gt;crawl orchestration" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#70ad47;" vertex="1" parent="runtimeGroup">
+          <mxGeometry x="25" y="155" width="175" height="65" as="geometry"/>
+        </mxCell>
+        <mxCell id="search" value="SearchEngine&lt;br&gt;matching and BM25" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#70ad47;" vertex="1" parent="runtimeGroup">
+          <mxGeometry x="225" y="155" width="155" height="65" as="geometry"/>
+        </mxCell>
+        <mxCell id="analytics" value="AnalyticsService&lt;br&gt;statistics and comparison" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#70ad47;" vertex="1" parent="runtimeGroup">
+          <mxGeometry x="405" y="155" width="140" height="65" as="geometry"/>
+        </mxCell>
+        <mxCell id="summarizer" value="SummarizerService&lt;br&gt;source grounded summaries" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#70ad47;" vertex="1" parent="runtimeGroup">
+          <mxGeometry x="25" y="275" width="175" height="65" as="geometry"/>
+        </mxCell>
+        <mxCell id="navigation" value="NavigationEngine&lt;br&gt;host validation and retries" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#70ad47;" vertex="1" parent="runtimeGroup">
+          <mxGeometry x="225" y="275" width="155" height="65" as="geometry"/>
+        </mxCell>
+        <mxCell id="extractor" value="ExtractorEngine&lt;br&gt;HTML discovery and parsing" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#70ad47;" vertex="1" parent="runtimeGroup">
+          <mxGeometry x="405" y="275" width="140" height="65" as="geometry"/>
+        </mxCell>
+        <mxCell id="models" value="Pydantic schemas&lt;br&gt;Interview and result models" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#70ad47;" vertex="1" parent="runtimeGroup">
+          <mxGeometry x="125" y="395" width="170" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="logger" value="Loguru logger" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#70ad47;" vertex="1" parent="runtimeGroup">
+          <mxGeometry x="330" y="395" width="130" height="60" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="cacheGroup" value="Cache Layer" style="swimlane;html=1;rounded=1;horizontal=0;fillColor=#fce4d6;strokeColor=#ed7d31;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="960" y="40" width="260" height="260" as="geometry"/>
+        </mxCell>
+        <mxCell id="cacheManager" value="CacheManager&lt;br&gt;Redis first with fallback" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ed7d31;" vertex="1" parent="cacheGroup">
+          <mxGeometry x="35" y="55" width="190" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="redis" value="Redis 7&lt;br&gt;TTL JSON cache" style="cylinder;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ed7d31;" vertex="1" parent="cacheGroup">
+          <mxGeometry x="35" y="145" width="90" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="memory" value="In-memory cache&lt;br&gt;temporary fallback" style="cylinder;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ed7d31;" vertex="1" parent="cacheGroup">
+          <mxGeometry x="135" y="145" width="90" height="60" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="browserGroup" value="Browser and Crawling" style="swimlane;html=1;rounded=1;horizontal=0;fillColor=#f4e5f7;strokeColor=#a64d79;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="960" y="350" width="260" height="250" as="geometry"/>
+        </mxCell>
+        <mxCell id="browserManager" value="BrowserManager&lt;br&gt;bounded page slots" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#a64d79;" vertex="1" parent="browserGroup">
+          <mxGeometry x="35" y="55" width="190" height="55" as="geometry"/>
+        </mxCell>
+        <mxCell id="playwright" value="Playwright&lt;br&gt;Chromium" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#a64d79;" vertex="1" parent="browserGroup">
+          <mxGeometry x="35" y="140" width="190" height="55" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="externalGroup" value="External Public Source" style="swimlane;html=1;rounded=1;horizontal=0;fillColor=#fff2cc;strokeColor=#bf9000;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="1290" y="190" width="250" height="220" as="geometry"/>
+        </mxCell>
+        <mxCell id="pictLive" value="pict.live&lt;br&gt;sitemap, feeds, company pages" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#bf9000;" vertex="1" parent="externalGroup">
+          <mxGeometry x="30" y="70" width="190" height="65" as="geometry"/>
+        </mxCell>
+        <mxCell id="sourcePages" value="/single experience pages" style="shape=note;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#bf9000;" vertex="1" parent="externalGroup">
+          <mxGeometry x="30" y="150" width="190" height="40" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="edge1" value="MCP requests and tool results" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="1" source="vscode" target="stdio">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="edge2" value="starts server" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="1" source="stdio" target="main">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="edge3" value="registers tools" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="1" source="main" target="tools">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="edge4" value="delegates live queries" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="1" source="tools" target="liveClient">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="edge5" value="searches indexed models" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="1" source="tools" target="search">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="edge6" value="computes metrics" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="1" source="tools" target="analytics">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="edge7" value="summarizes source records" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="1" source="tools" target="summarizer">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="edge8" value="fetches HTML" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="1" source="liveClient" target="navigation">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="edge9" value="parses page content" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="1" source="navigation" target="extractor">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="edge10" value="validates and stores data" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="1" source="extractor" target="models">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="edge11" value="read and write TTL data" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="1" source="liveClient" target="cacheManager">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="edge12" value="preferred cache" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="1" source="cacheManager" target="redis">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="edge13" value="fallback cache" style="edgeStyle=dashed;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="1" source="cacheManager" target="memory">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="edge14" value="opens bounded pages" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="1" source="navigation" target="browserManager">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="edge15" value="renders public pages" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="1" source="browserManager" target="playwright">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="edge16" value="HTTPS navigation" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="1" source="playwright" target="pictLive">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="edge17" value="experience HTML" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="1" source="pictLive" target="sourcePages">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="component-relationships" name="Component Relationships">
+    <mxGraphModel dx="1600" dy="1000" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="1000" math="0" shadow="0">
+      <root>
+        <mxCell id="c0"/>
+        <mxCell id="c1" parent="c0"/>
+
+        <mxCell id="cPresentation" value="MCP Tool Surface" style="swimlane;html=1;rounded=1;horizontal=0;fillColor=#e8f0fe;strokeColor=#5b9bd5;fontStyle=1;" vertex="1" parent="c1">
+          <mxGeometry x="30" y="80" width="250" height="570" as="geometry"/>
+        </mxCell>
+        <mxCell id="cTools" value="mcp_tools.py&lt;br&gt;FastMCP tool handlers" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#5b9bd5;" vertex="1" parent="cPresentation">
+          <mxGeometry x="30" y="70" width="190" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="cSearchTools" value="Search and lookup tools&lt;br&gt;company, role, topic, keyword" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#5b9bd5;" vertex="1" parent="cPresentation">
+          <mxGeometry x="30" y="180" width="190" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="cAnalyticsTools" value="Analytics tools&lt;br&gt;compare, statistics, latest" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#5b9bd5;" vertex="1" parent="cPresentation">
+          <mxGeometry x="30" y="290" width="190" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="cProfileTools" value="Profile tools&lt;br&gt;candidate, comments, summary" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#5b9bd5;" vertex="1" parent="cPresentation">
+          <mxGeometry x="30" y="400" width="190" height="70" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="cBusiness" value="Application Services" style="swimlane;html=1;rounded=1;horizontal=0;fillColor=#e2f0d9;strokeColor=#70ad47;fontStyle=1;" vertex="1" parent="c1">
+          <mxGeometry x="340" y="80" width="310" height="570" as="geometry"/>
+        </mxCell>
+        <mxCell id="cLive" value="PICTLiveClient&lt;br&gt;discovery, crawl, profile lookup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#70ad47;" vertex="1" parent="cBusiness">
+          <mxGeometry x="35" y="70" width="240" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="cSearch" value="SearchEngine&lt;br&gt;exact, partial, fuzzy, BM25" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#70ad47;" vertex="1" parent="cBusiness">
+          <mxGeometry x="35" y="190" width="240" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="cCompare" value="AnalyticsService&lt;br&gt;company metrics and comparison" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#70ad47;" vertex="1" parent="cBusiness">
+          <mxGeometry x="35" y="310" width="240" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="cSummary" value="SummarizerService&lt;br&gt;round classification and takeaways" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#70ad47;" vertex="1" parent="cBusiness">
+          <mxGeometry x="35" y="430" width="240" height="70" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="cData" value="Parsing and Data Model" style="swimlane;html=1;rounded=1;horizontal=0;fillColor=#fce4d6;strokeColor=#ed7d31;fontStyle=1;" vertex="1" parent="c1">
+          <mxGeometry x="710" y="80" width="285" height="570" as="geometry"/>
+        </mxCell>
+        <mxCell id="cExtractor" value="ExtractorEngine&lt;br&gt;HTML to source fields" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ed7d31;" vertex="1" parent="cData">
+          <mxGeometry x="30" y="100" width="225" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="cSchemas" value="Pydantic schemas&lt;br&gt;Interview, Profile, results" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ed7d31;" vertex="1" parent="cData">
+          <mxGeometry x="30" y="250" width="225" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="cCache" value="CacheManager&lt;br&gt;Redis plus memory fallback" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ed7d31;" vertex="1" parent="cData">
+          <mxGeometry x="30" y="400" width="225" height="70" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="cInfra" value="Infrastructure" style="swimlane;html=1;rounded=1;horizontal=0;fillColor=#f4e5f7;strokeColor=#a64d79;fontStyle=1;" vertex="1" parent="c1">
+          <mxGeometry x="1055" y="80" width="300" height="570" as="geometry"/>
+        </mxCell>
+        <mxCell id="cNavigation" value="NavigationEngine&lt;br&gt;allowlist, retries, readiness" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#a64d79;" vertex="1" parent="cInfra">
+          <mxGeometry x="35" y="70" width="230" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="cBrowser" value="BrowserManager&lt;br&gt;Chromium and page semaphore" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#a64d79;" vertex="1" parent="cInfra">
+          <mxGeometry x="35" y="200" width="230" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="cRedis" value="Redis 7&lt;br&gt;optional external cache" style="cylinder;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#a64d79;" vertex="1" parent="cInfra">
+          <mxGeometry x="35" y="350" width="105" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="cMemory" value="Memory TTL&lt;br&gt;local fallback" style="cylinder;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#a64d79;" vertex="1" parent="cInfra">
+          <mxGeometry x="160" y="350" width="105" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="cLogger" value="Loguru&lt;br&gt;operational logging" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#a64d79;" vertex="1" parent="cInfra">
+          <mxGeometry x="35" y="470" width="230" height="55" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="cEdge1" value="dispatches" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="c1" source="cTools" target="cSearchTools">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="cEdge2" value="dispatches" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="c1" source="cTools" target="cAnalyticsTools">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="cEdge3" value="dispatches" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="c1" source="cTools" target="cProfileTools">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="cEdge4" value="loads interviews" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="c1" source="cSearchTools" target="cSearch">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="cEdge5" value="loads data" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="c1" source="cAnalyticsTools" target="cCompare">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="cEdge6" value="loads and summarizes" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="c1" source="cProfileTools" target="cSummary">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="cEdge7" value="fetches or reads cache" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="c1" source="cLive" target="cCache">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="cEdge8" value="uses" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="c1" source="cLive" target="cNavigation">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="cEdge9" value="parses HTML" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="c1" source="cLive" target="cExtractor">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="cEdge10" value="validates models" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="c1" source="cExtractor" target="cSchemas">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="cEdge11" value="returns models" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="c1" source="cSchemas" target="cSearch">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="cEdge12" value="opens pages" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="c1" source="cNavigation" target="cBrowser">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="cEdge13" value="Redis preferred" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="c1" source="cCache" target="cRedis">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="cEdge14" value="fallback" style="edgeStyle=dashed;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="c1" source="cCache" target="cMemory">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="cEdge15" value="logs" style="edgeStyle=dashed;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="c1" source="cLive" target="cLogger">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="cEdge16" value="logs" style="edgeStyle=dashed;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;" edge="1" parent="c1" source="cNavigation" target="cLogger">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
