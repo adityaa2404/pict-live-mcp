@@ -1,0 +1,352 @@
+from __future__ import annotations
+
+import asyncio
+import time
+from typing import Any, TypedDict
+from urllib.parse import urlparse
+
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import RetryPolicy
+
+from app.agent.local_llm import local_llm
+from app.config.settings import settings
+from app.parser.extractor import ExtractorEngine
+from app.parser.site_extractor import SiteExtractor
+
+
+class PICTLiveCrawlState(TypedDict, total=False):
+    max_pages: int
+    urls: list[str]
+    cursor: int
+    records: list[dict[str, Any]]
+    fetch_failed_urls: list[str]
+    fetch_failures: list[dict[str, str]]
+    parse_rejected_urls: list[str]
+    fallback_attempted_urls: list[str]
+    fallback_succeeded_urls: list[str]
+    fallback_failed_urls: list[str]
+    company_coverage: list[dict[str, Any]]
+    coverage_retry_count: int
+    discovery_truncated: bool
+    coverage_report: dict[str, Any]
+    page_latencies_ms: list[float]
+    discovery_report: dict[str, Any]
+
+
+def _same_host(url: str, base_url: str) -> bool:
+    target, base = urlparse(url), urlparse(base_url)
+    return (
+        target.scheme in {"http", "https"}
+        and target.netloc.casefold() == base.netloc.casefold()
+    )
+
+
+async def discover(state: PICTLiveCrawlState) -> dict[str, Any]:
+    from app.services.live_client import live_client
+
+    urls = await live_client.discover_urls(force_refresh=True)
+    max_pages = max(1, min(int(state.get("max_pages", 1000)), settings.pict_agent_max_pages))
+    allowed = []
+    seen = set()
+    for url in urls:
+        if not _same_host(url, live_client.base_url) or url in seen:
+            continue
+        seen.add(url)
+        allowed.append(url)
+
+    return {
+        "urls": allowed[:max_pages],
+        "cursor": 0,
+        "records": [],
+        "fetch_failed_urls": [],
+        "fetch_failures": [],
+        "parse_rejected_urls": [],
+        "fallback_attempted_urls": [],
+        "fallback_succeeded_urls": [],
+        "fallback_failed_urls": [],
+        "company_coverage": live_client.last_discovery_report.get("company_coverage", []),
+        "coverage_retry_count": 0,
+        "discovery_truncated": len(allowed) > max_pages,
+        "discovery_report": live_client.last_discovery_report,
+        "page_latencies_ms": [],
+        "max_pages": max_pages,
+    }
+
+
+async def crawl_batch(state: PICTLiveCrawlState) -> dict[str, Any]:
+    from app.services.live_client import live_client
+
+    urls = state.get("urls", [])
+    cursor = state.get("cursor", 0)
+    batch_size = max(1, min(settings.crawl_batch_size, 50))
+    batch = urls[cursor : cursor + batch_size]
+    semaphore = asyncio.Semaphore(max(1, min(settings.crawl_concurrency, 3)))
+
+    records = list(state.get("records", []))
+    fetch_failed_urls = list(state.get("fetch_failed_urls", []))
+    fetch_failures = list(state.get("fetch_failures", []))
+    parse_rejected = list(state.get("parse_rejected_urls", []))
+    latencies = list(state.get("page_latencies_ms", []))
+
+    async def load(url: str) -> tuple[str, dict[str, Any] | None, dict[str, str] | None, float]:
+        async with semaphore:
+            started = time.perf_counter()
+            html = None
+            last_error = None
+            for attempt in range(1, 3):
+                try:
+                    html = await live_client._fetch(url)
+                    last_error = None
+                    break
+                except Exception as exc:
+                    last_error = exc
+                    if attempt < 2:
+                        await asyncio.sleep(0.25 * attempt)
+            elapsed = (time.perf_counter() - started) * 1000
+            if last_error is not None or html is None:
+                return url, None, {"url": url, "error": str(last_error)[:500]}, elapsed
+
+            try:
+                interview = ExtractorEngine.parse_interview_page(html, url)
+            except Exception as exc:
+                return url, None, {"url": url, "error": f"parse error: {exc}"[:500]}, elapsed
+
+            if interview is None:
+                return url, None, None, elapsed
+            return url, interview.model_dump(), None, elapsed
+
+    results = await asyncio.gather(*(load(url) for url in batch))
+    record_map = {item["source_url"]: item for item in records}
+
+    for url, record, failure, elapsed in results:
+        latencies.append(round(elapsed, 2))
+        if failure is not None:
+            fetch_failed_urls.append(url)
+            fetch_failures.append(failure)
+        elif record is None:
+            parse_rejected.append(url)
+        else:
+            record_map[record["source_url"]] = record
+
+    return {
+        "cursor": cursor + len(batch),
+        "records": list(record_map.values()),
+        "fetch_failed_urls": list(dict.fromkeys(fetch_failed_urls)),
+        "fetch_failures": fetch_failures,
+        "parse_rejected_urls": list(dict.fromkeys(parse_rejected)),
+        "page_latencies_ms": latencies,
+    }
+
+
+def route_after_crawl_batch(state: PICTLiveCrawlState) -> str:
+    if state.get("cursor", 0) < len(state.get("urls", [])):
+        return "crawl"
+    return "fallback"
+
+
+async def llm_fallback(state: PICTLiveCrawlState) -> dict[str, Any]:
+    from app.services.live_client import live_client
+
+    pending = [
+        url for url in state.get("parse_rejected_urls", [])
+        if url not in set(state.get("fallback_attempted_urls", []))
+    ]
+    budget = max(0, min(settings.llm_fallback_max_pages, 50))
+    targets = pending[:budget]
+    attempted = list(state.get("fallback_attempted_urls", []))
+    succeeded = list(state.get("fallback_succeeded_urls", []))
+    failed = list(state.get("fallback_failed_urls", []))
+    records = {item["source_url"]: item for item in state.get("records", [])}
+
+    if not settings.local_llm_enabled or not targets:
+        return {
+            "fallback_attempted_urls": attempted,
+            "fallback_succeeded_urls": succeeded,
+            "fallback_failed_urls": failed,
+        }
+    if not await local_llm.is_available():
+        return {
+            "fallback_attempted_urls": attempted,
+            "fallback_succeeded_urls": succeeded,
+            "fallback_failed_urls": failed,
+        }
+
+    for url in targets:
+        attempted.append(url)
+        try:
+            html = await live_client._fetch(url)
+            page = SiteExtractor.extract(url, html, base_url=live_client.base_url)
+            item = await local_llm.extract_interview_metadata(page)
+            if item is None:
+                failed.append(url)
+                continue
+            records[item.source_url] = item.model_dump()
+            succeeded.append(url)
+        except Exception:
+            failed.append(url)
+
+    return {
+        "records": list(records.values()),
+        "fallback_attempted_urls": attempted,
+        "fallback_succeeded_urls": succeeded,
+        "fallback_failed_urls": list(dict.fromkeys(failed)),
+    }
+
+
+async def check_coverage(state: PICTLiveCrawlState) -> dict[str, Any]:
+    records = state.get("records", [])
+    record_companies: dict[str, int] = {}
+    for record in records:
+        company = (record.get("company") or "").casefold().strip()
+        if company:
+            record_companies[company] = record_companies.get(company, 0) + 1
+
+    company_rows = []
+    for entry in state.get("company_coverage", []):
+        company = (entry.get("company") or "").casefold().strip()
+        matching_count = record_companies.get(company, 0)
+        expected = int(entry.get("expected_interviews", 0))
+        discovered = int(entry.get("discovered_count", 0))
+        company_rows.append(
+            {
+                "company": entry.get("company"),
+                "company_url": entry.get("url"),
+                "expected_interviews": expected,
+                "discovered_interviews": discovered,
+                "parsed_records_exact_name": matching_count,
+                "missing_discovery_links": max(0, expected - discovered),
+                "coverage_ratio": round(min(1.0, discovered / expected), 3) if expected else 1.0,
+                "coverage_attempts": int(entry.get("coverage_attempts", 0)),
+            }
+        )
+
+    urls_count = len(state.get("urls", []))
+    records_count = len(records)
+    fetch_failures = len(state.get("fetch_failed_urls", []))
+    unresolved_parse = [
+        url for url in state.get("parse_rejected_urls", [])
+        if url not in set(state.get("fallback_succeeded_urls", []))
+    ]
+    gaps = [row for row in company_rows if row["missing_discovery_links"] > 0]
+    report = {
+        "urls_discovered": urls_count,
+        "pages_attempted": state.get("cursor", 0),
+        "records_parsed_or_recovered": records_count,
+        "parse_yield": round(records_count / urls_count, 4) if urls_count else 0.0,
+        "fetch_failures": fetch_failures,
+        "unresolved_parse_rejections": len(unresolved_parse),
+        "llm_fallback_attempted": len(state.get("fallback_attempted_urls", [])),
+        "llm_fallback_succeeded": len(state.get("fallback_succeeded_urls", [])),
+        "llm_fallback_failed": len(state.get("fallback_failed_urls", [])),
+        "company_cards_checked": len(company_rows),
+        "company_coverage_gaps": gaps,
+        "discovery_truncated": bool(state.get("discovery_truncated", False)),
+        "coverage_retry_count": state.get("coverage_retry_count", 0),
+        "mean_page_latency_ms": (
+            round(sum(state.get("page_latencies_ms", [])) / len(state.get("page_latencies_ms", [])), 2)
+            if state.get("page_latencies_ms") else None
+        ),
+    }
+    report["complete"] = (
+        fetch_failures == 0
+        and not unresolved_parse
+        and not gaps
+        and not report["discovery_truncated"]
+    )
+    return {"coverage_report": report}
+
+
+def route_after_coverage(state: PICTLiveCrawlState) -> str:
+    report = state.get("coverage_report", {})
+    gaps = report.get("company_coverage_gaps", [])
+    if gaps and state.get("coverage_retry_count", 0) < settings.coverage_retry_limit:
+        return "rediscover"
+    return "finish"
+
+
+async def rediscover_gaps(state: PICTLiveCrawlState) -> dict[str, Any]:
+    from app.services.live_client import live_client
+
+    gaps = state.get("coverage_report", {}).get("company_coverage_gaps", [])
+    if not gaps:
+        return {"coverage_retry_count": state.get("coverage_retry_count", 0) + 1}
+
+    urls = list(state.get("urls", []))
+    seen = set(urls)
+    coverage = [dict(item) for item in state.get("company_coverage", [])]
+    by_url = {item.get("url"): item for item in coverage}
+
+    for gap in gaps:
+        company_url = gap.get("company_url")
+        if not company_url:
+            continue
+        try:
+            html = await live_client._fetch(company_url)
+            found = ExtractorEngine.discover_experience_urls(html, live_client.base_url)
+            entry = by_url.get(company_url)
+            if entry is not None:
+                entry["discovered_urls"] = sorted(
+                    set(entry.get("discovered_urls", [])) | set(found)
+                )
+                entry["discovered_count"] = len(entry["discovered_urls"])
+                entry["coverage_gap"] = max(
+                    0,
+                    entry["expected_interviews"] - entry["discovered_count"],
+                )
+                entry["coverage_attempts"] = int(entry.get("coverage_attempts", 0)) + 1
+            for url in found:
+                if url not in seen and _same_host(url, live_client.base_url):
+                    seen.add(url)
+                    urls.append(url)
+        except Exception:
+            continue
+
+    max_pages = state.get("max_pages", settings.pict_agent_max_pages)
+    urls = urls[:max_pages]
+    return {
+        "urls": urls,
+        "cursor": min(state.get("cursor", 0), len(urls)),
+        "company_coverage": coverage,
+        "coverage_retry_count": state.get("coverage_retry_count", 0) + 1,
+        "discovery_truncated": state.get("discovery_truncated", False) or len(seen) > max_pages,
+    }
+
+
+def route_after_rediscover(state: PICTLiveCrawlState) -> str:
+    return "crawl" if state.get("cursor", 0) < len(state.get("urls", [])) else "fallback"
+
+
+def build_pict_live_graph(checkpointer=None):
+    graph = StateGraph(PICTLiveCrawlState)
+    retry = RetryPolicy(
+        max_attempts=2,
+        initial_interval=0.4,
+        backoff_factor=2.0,
+        max_interval=2.0,
+        jitter=False,
+    )
+    graph.add_node("discover", discover, retry_policy=retry)
+    graph.add_node("crawl", crawl_batch)
+    graph.add_node("llm_fallback", llm_fallback)
+    graph.add_node("coverage", check_coverage)
+    graph.add_node("rediscover", rediscover_gaps)
+
+    graph.add_edge(START, "discover")
+    graph.add_edge("discover", "crawl")
+    graph.add_conditional_edges(
+        "crawl",
+        route_after_crawl_batch,
+        {"crawl": "crawl", "fallback": "llm_fallback"},
+    )
+    graph.add_edge("llm_fallback", "coverage")
+    graph.add_conditional_edges(
+        "coverage",
+        route_after_coverage,
+        {"rediscover": "rediscover", "finish": END},
+    )
+    graph.add_conditional_edges(
+        "rediscover",
+        route_after_rediscover,
+        {"crawl": "crawl", "fallback": "llm_fallback"},
+    )
+    return graph.compile(checkpointer=checkpointer)
