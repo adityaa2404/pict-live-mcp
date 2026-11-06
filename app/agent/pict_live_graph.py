@@ -21,6 +21,7 @@ class PICTLiveCrawlState(TypedDict, total=False):
     records: list[dict[str, Any]]
     fetch_failed_urls: list[str]
     fetch_failures: list[dict[str, str]]
+    fetch_recovery_attempts: int
     parse_rejected_urls: list[str]
     fallback_attempted_urls: list[str]
     fallback_succeeded_urls: list[str]
@@ -60,6 +61,7 @@ async def discover(state: PICTLiveCrawlState) -> dict[str, Any]:
         "records": [],
         "fetch_failed_urls": [],
         "fetch_failures": [],
+        "fetch_recovery_attempts": 0,
         "parse_rejected_urls": [],
         "fallback_attempted_urls": [],
         "fallback_succeeded_urls": [],
@@ -142,6 +144,55 @@ def route_after_crawl_batch(state: PICTLiveCrawlState) -> str:
     if state.get("cursor", 0) < len(state.get("urls", [])):
         return "crawl"
     return "fallback"
+
+
+async def recover_fetch_failures(state: PICTLiveCrawlState) -> dict[str, Any]:
+    """Retry transient PICT fetch failures once before declaring the crawl partial."""
+    from app.services.live_client import live_client
+
+    if state.get("fetch_recovery_attempts", 0) >= 1:
+        return {}
+
+    failed_urls = list(state.get("fetch_failed_urls", []))
+    if not failed_urls:
+        return {"fetch_recovery_attempts": 1}
+
+    semaphore = asyncio.Semaphore(max(1, min(settings.crawl_concurrency, 2)))
+    records = {item["source_url"]: item for item in state.get("records", [])}
+    parse_rejected = list(state.get("parse_rejected_urls", []))
+    remaining_failures = []
+    failure_details = []
+
+    async def retry(url: str):
+        async with semaphore:
+            try:
+                html = await live_client._fetch(url)
+                return url, html, None
+            except Exception as exc:
+                return url, None, str(exc)[:500]
+
+    results = await asyncio.gather(*(retry(url) for url in failed_urls))
+    for url, html, error in results:
+        if error is not None or html is None:
+            remaining_failures.append(url)
+            failure_details.append({"url": url, "error": error or "No HTML returned"})
+            continue
+        try:
+            item = ExtractorEngine.parse_interview_page(html, url)
+        except Exception:
+            item = None
+        if item is None:
+            parse_rejected.append(url)
+        else:
+            records[item.source_url] = item.model_dump()
+
+    return {
+        "records": list(records.values()),
+        "fetch_failed_urls": remaining_failures,
+        "fetch_failures": failure_details,
+        "fetch_recovery_attempts": 1,
+        "parse_rejected_urls": list(dict.fromkeys(parse_rejected)),
+    }
 
 
 async def llm_fallback(state: PICTLiveCrawlState) -> dict[str, Any]:
@@ -259,6 +310,11 @@ async def check_coverage(state: PICTLiveCrawlState) -> dict[str, Any]:
 def route_after_coverage(state: PICTLiveCrawlState) -> str:
     report = state.get("coverage_report", {})
     gaps = report.get("company_coverage_gaps", [])
+    if (
+        state.get("fetch_failed_urls")
+        and state.get("fetch_recovery_attempts", 0) < 1
+    ):
+        return "recover_fetch"
     if gaps and state.get("coverage_retry_count", 0) < settings.coverage_retry_limit:
         return "rediscover"
     return "finish"
@@ -327,6 +383,7 @@ def build_pict_live_graph(checkpointer=None):
     )
     graph.add_node("discover", discover, retry_policy=retry)
     graph.add_node("crawl", crawl_batch)
+    graph.add_node("recover_fetch", recover_fetch_failures, retry_policy=retry)
     graph.add_node("llm_fallback", llm_fallback)
     graph.add_node("coverage", check_coverage)
     graph.add_node("rediscover", rediscover_gaps)
@@ -342,8 +399,13 @@ def build_pict_live_graph(checkpointer=None):
     graph.add_conditional_edges(
         "coverage",
         route_after_coverage,
-        {"rediscover": "rediscover", "finish": END},
+        {
+            "recover_fetch": "recover_fetch",
+            "rediscover": "rediscover",
+            "finish": END,
+        },
     )
+    graph.add_edge("recover_fetch", "llm_fallback")
     graph.add_conditional_edges(
         "rediscover",
         route_after_rediscover,
