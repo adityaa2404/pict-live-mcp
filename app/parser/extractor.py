@@ -56,7 +56,7 @@ class ExtractorEngine:
             # The directory includes companies with zero experiences. Only
             # follow cards that explicitly advertise one or more interviews.
             label = ExtractorEngine._text(anchor)
-            count = re.search(r"\\b([1-9]\\d*)\\s+interviews?\\b", label, re.I)
+            count = re.search(r"\b([1-9]\d*)\s+interviews?\b", label, re.I)
             if not count:
                 continue
 
