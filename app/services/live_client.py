@@ -100,28 +100,59 @@ class PICTLiveClient:
             if cached is not None:
                 return list(cached)
 
-        sitemap_urls = await self._discover_from_sitemap(f"{self.base_url}/sitemap.xml")
-        urls = set(sitemap_urls)
-        listing_urls: set[str] = set()
-
+        # Sitemap and listing discovery are independent. Run them concurrently so
+        # a slow sitemap cannot serialize three more browser navigations.
         seeds = [
             f"{self.base_url}/",
             f"{self.base_url}/feed",
             f"{self.base_url}/companies",
         ]
-        company_entries: List[dict] = []
-        for seed in seeds:
+
+        async def load_sitemap() -> set[str]:
+            started = asyncio.get_running_loop().time()
+            try:
+                found = await self._discover_from_sitemap(f"{self.base_url}/sitemap.xml")
+                logger.info(
+                    "PICT sitemap discovery finished: {} URLs in {:.1f}s",
+                    len(found),
+                    asyncio.get_running_loop().time() - started,
+                )
+                return found
+            except Exception as exc:
+                logger.warning("PICT sitemap discovery failed: {}", exc)
+                return set()
+
+        async def load_seed(seed: str) -> tuple[str, str | None]:
+            started = asyncio.get_running_loop().time()
             try:
                 html = await self._fetch(seed)
-                listing_urls.update(
-                    ExtractorEngine.discover_experience_urls(html, self.base_url)
+                logger.info(
+                    "PICT listing discovery fetched {} in {:.1f}s",
+                    seed,
+                    asyncio.get_running_loop().time() - started,
                 )
-                if seed.endswith("/companies"):
-                    company_entries = ExtractorEngine.discover_company_entries(
-                        html, self.base_url
-                    )
+                return seed, html
             except Exception as exc:
-                logger.warning(f"Discovery failed for {seed}: {exc}")
+                logger.warning("Discovery failed for {}: {}", seed, exc)
+                return seed, None
+
+        sitemap_task = asyncio.create_task(load_sitemap())
+        seed_results = await asyncio.gather(*(load_seed(seed) for seed in seeds))
+        sitemap_urls = await sitemap_task
+        urls = set(sitemap_urls)
+        listing_urls: set[str] = set()
+        company_entries: List[dict] = []
+
+        for seed, html in seed_results:
+            if html is None:
+                continue
+            listing_urls.update(
+                ExtractorEngine.discover_experience_urls(html, self.base_url)
+            )
+            if seed.endswith("/companies"):
+                company_entries = ExtractorEngine.discover_company_entries(
+                    html, self.base_url
+                )
 
         urls.update(listing_urls)
 
