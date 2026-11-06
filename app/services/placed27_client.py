@@ -97,18 +97,37 @@ class Placed27Client:
                 CrawledPage.model_validate(item)
                 for item in state.get("documents", [])
             ]
+            failures = state.get("failures", [])
+            cache_action = "no_pages_returned"
+
+            if pages and failures and cached:
+                # A partial refresh must not discard previously indexed pages that
+                # failed in the current run. Fresh pages replace older versions by URL.
+                merged = {page.url: page for page in cached}
+                merged.update({page.url: page for page in pages})
+                pages = list(merged.values())
+                cache_action = "merged_partial_refresh"
+            elif pages and failures:
+                cache_action = "cached_partial_initial_index"
+            elif pages:
+                cache_action = "cached_complete_refresh"
+
             if pages:
                 await cache_manager.set(
                     self.cache_key,
                     [page.model_dump() for page in pages],
                     ttl=settings.site_cache_ttl_seconds,
                 )
+            elif cached:
+                pages = cached
+                cache_action = "preserved_previous_index"
 
             self.last_report = {
                 "source_url": self.base_url,
                 "pages_indexed": len(pages),
                 "pages_visited": len(state.get("visited", [])),
-                "failed_urls": state.get("failures", []),
+                "failed_urls": failures,
+                "cache_action": cache_action,
                 "llm_status": state.get("llm_status", "not_requested"),
                 "llm_enriched_pages": state.get("llm_enriched_pages", []),
             }
