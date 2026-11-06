@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import asyncio
-from typing import List
+import hashlib
+import re
+from typing import Dict, List, Optional
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field
 
 from app.config.settings import settings
+from app.models.schemas import Interview
 from app.parser.site_extractor import CrawledPage
 
 
@@ -20,6 +23,23 @@ class PageInsight(BaseModel):
     page_type: str = "unknown"
     summary: str = ""
     facts: List[GroundedFact] = Field(default_factory=list)
+
+
+class InterviewMetadataFallback(BaseModel):
+    """Metadata-only fallback. Values must be backed by exact page evidence."""
+
+    company: str
+    role: Optional[str] = None
+    author: Optional[str] = None
+    batch: Optional[str] = None
+    branch: Optional[str] = None
+    mode: Optional[str] = None
+    location: Optional[str] = None
+    date: Optional[str] = None
+    cgpa: Optional[str] = None
+    reads: Optional[str] = None
+    offer_status: Optional[str] = None
+    evidence: Dict[str, str] = Field(default_factory=dict)
 
 
 class LocalLLMService:
@@ -104,6 +124,77 @@ class LocalLLMService:
             page_type=insight.page_type,
             summary=insight.summary,
             facts=grounded,
+        )
+
+
+    async def extract_interview_metadata(self, page: CrawledPage) -> Optional[Interview]:
+        """Recover PICT metadata only when every accepted value has exact evidence."""
+        if not settings.local_llm_enabled or not await self.is_available():
+            return None
+
+        model = self._model().with_structured_output(
+            InterviewMetadataFallback,
+            method="json_schema",
+        )
+        prompt = (
+            "Extract metadata from this PICT Live interview experience. This is a "
+            "fallback for a deterministic HTML parser, so extract ONLY fields that "
+            "are explicitly present in the source. Never infer a company from a URL, "
+            "never guess missing metadata, and do not summarize or invent interview "
+            "rounds. For every non-null field, provide an exact short evidence quote "
+            "copied verbatim from SOURCE TEXT in the evidence map under the same "
+            "field name. The company is required and must have an evidence quote. "
+            "Leave a field null if you cannot quote it exactly. For cgpa and reads, "
+            "return the source-formatted text, not a converted number.\n\n"
+            f"URL: {page.url}\nTITLE: {page.title}\n"
+            f"SOURCE TEXT:\n{page.retrieval_text()[:10000]}"
+        )
+        extracted = await model.ainvoke(prompt)
+        source = self._normalise(page.retrieval_text())
+
+        def grounded(field: str, value: Optional[str]) -> Optional[str]:
+            if not value:
+                return None
+            evidence = extracted.evidence.get(field, "")
+            normal_value = self._normalise(value)
+            normal_evidence = self._normalise(evidence)
+            if (
+                not evidence
+                or normal_evidence not in source
+                or normal_value not in normal_evidence
+            ):
+                return None
+            return value.strip()
+
+        company = grounded("company", extracted.company)
+        if not company:
+            return None
+
+        def parse_number(value: Optional[str]) -> Optional[float]:
+            if not value:
+                return None
+            match = re.search(r"\d+(?:\.\d+)?", value.replace(",", ""))
+            return float(match.group(0)) if match else None
+
+        reads_value = grounded("reads", extracted.reads)
+        reads_match = re.search(r"[\d,]+", reads_value or "")
+        reads = int(reads_match.group(0).replace(",", "")) if reads_match else None
+        source_hash = hashlib.sha1(page.url.encode("utf-8")).hexdigest()[:16]
+
+        return Interview(
+            id=f"pict-{source_hash}",
+            source_url=page.url,
+            company=company,
+            role=grounded("role", extracted.role),
+            author=grounded("author", extracted.author),
+            batch=grounded("batch", extracted.batch),
+            branch=grounded("branch", extracted.branch),
+            mode=grounded("mode", extracted.mode),
+            location=grounded("location", extracted.location),
+            date=grounded("date", extracted.date),
+            cgpa=parse_number(grounded("cgpa", extracted.cgpa)),
+            reads=reads,
+            offer_status=grounded("offer_status", extracted.offer_status),
         )
 
     async def answer(self, question: str, pages: List[CrawledPage]) -> str:
