@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import re
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import parse_qsl, urlencode, urljoin, urlparse
 from xml.etree import ElementTree
 
 from langgraph.graph import END, START, StateGraph
@@ -17,7 +17,15 @@ from app.parser.site_extractor import CrawledPage, SiteExtractor
 
 def _normalise_url(url: str) -> str:
     parsed = urlparse(url)
-    return parsed._replace(fragment="", query="").geturl().rstrip("/")
+    tracking = {"fbclid", "gclid", "dclid", "msclkid", "mc_cid", "mc_eid"}
+    query = urlencode(
+        sorted(
+            (key, value)
+            for key, value in parse_qsl(parsed.query, keep_blank_values=True)
+            if not key.casefold().startswith("utm_") and key.casefold() not in tracking
+        )
+    )
+    return parsed._replace(fragment="", query=query).geturl().rstrip("/")
 
 
 def _same_host(url: str, base_url: str) -> bool:
