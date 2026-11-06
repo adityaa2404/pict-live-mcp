@@ -128,6 +128,15 @@ def build_client(monkeypatch, cache, pages):
     monkeypatch.setattr("app.services.live_client.cache_manager", cache)
     monkeypatch.setattr(client, "discover_urls", AsyncMock(return_value=urls))
     monkeypatch.setattr(client, "_fetch", AsyncMock(side_effect=fetch))
+    client.last_discovery_report = {
+        "sitemap_experience_urls": 0,
+        "listing_experience_urls": len(urls),
+        "company_pages_discovered": 0,
+        "company_page_experience_urls": 0,
+        "company_page_fetch_failures": [],
+        "total_experience_urls": len(urls),
+        "urls_discovered": len(urls),
+    }
     monkeypatch.setattr(settings, "max_concurrent_tabs", 2)
     return client
 
