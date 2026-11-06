@@ -291,3 +291,85 @@ with MCP and live public web data. It is not an official PICT application, an
 employment service, a data export, or a replacement for pict.live. Please
 direct users to the original source pages when sharing an experience and
 credit the original authors and pict.live.
+
+
+## Multi-source agentic crawling
+
+The original PICT Live MCP tools remain available. Page navigation now uses one
+shared Crawl4AI Chromium runtime, while the Placed-27 source is orchestrated by
+a LangGraph workflow.
+
+### Placed-27 MCP tools
+
+The following tools target \`PLACED27_BASE_URL\` (default:
+\`https://placed-27.pages.dev\`):
+
+| Tool | Purpose |
+|---|---|
+| \`placed27_refresh\` | Discover same-host pages, crawl a bounded number of pages, and build the local index. |
+| \`placed27_status\` | Show index size and local-model status. |
+| \`placed27_search\` | BM25 search over indexed pages with snippets and source URLs. |
+| \`placed27_get_page\` | Retrieve one same-host page with visible text, headings, tables, and JSON-LD. |
+| \`placed27_ask\` | Answer from retrieved page text using local Ollama and return source URLs. |
+
+The Placed-27 connector intentionally indexes source-visible content first
+rather than assuming undocumented salary, company, student, or placement
+fields. Page tables and JSON-LD are preserved for later domain-specific tools.
+Answers are grounded in indexed text; unavailable values must remain unknown.
+
+### Local LLM setup
+
+Install Ollama separately, then pull the small default model:
+
+\`\`\`powershell
+ollama pull qwen3.5:0.8b
+\`\`\`
+
+Configure \`.env\`:
+
+\`\`\`dotenv
+LOCAL_LLM_ENABLED=true
+OLLAMA_BASE_URL=http://127.0.0.1:11434
+OLLAMA_MODEL=qwen3.5:0.8b
+OLLAMA_NUM_CTX=4096
+\`\`\`
+
+The provider adapter rejects non-loopback Ollama endpoints. There is no OpenAI,
+Hugging Face Inference, Gemini, or other hosted-model fallback. If Ollama is
+not running, crawling and deterministic search continue; \`placed27_ask\`
+returns a clear local-model availability error.
+
+For an 8 GB RAM machine, the default is deliberately conservative:
+one shared Chromium process, two concurrent page fetches, a 25-page crawl
+budget, text-mode browsing, cached page content, one optional LLM enrichment
+page per crawl, and a 4K model context. You can raise these limits later after
+measuring memory and latency.
+
+### Crawl workflow
+
+LangGraph coordinates these deterministic stages:
+
+1. Discover the site's root page, same-host navigation links, and sitemap URLs.
+2. Crawl pages in bounded batches through the shared Crawl4AI runtime.
+3. Expand the frontier while enforcing the page limit and same-host policy.
+4. Preserve HTML-derived text, headings, tables, links, and JSON-LD.
+5. Optionally enrich one eligible page with the local Ollama model. Every
+   extracted fact is retained only when its evidence quote appears in the
+   source text.
+
+The existing PICT-specific parser remains deterministic and Pydantic-validated.
+It now receives HTML from the shared Crawl4AI runtime instead of maintaining a
+second Playwright browser lifecycle.
+
+### Latency and resource controls
+
+- Redis/memory cache avoids recrawling the Placed-27 index on every search.
+- Crawl4AI's cache is enabled for ordinary Placed-27 page requests and bypassed
+  during explicit forced refreshes.
+- Crawl concurrency is capped by \`CRAWL_CONCURRENCY\` (default 2).
+- \`AGENT_MAX_PAGES\` caps a refresh (default 25; hard maximum 100).
+- The local LLM is not used for every page. It only enriches one eligible page
+  after deterministic extraction, and QA retrieves a small number of pages
+  before calling the model.
+- PICT's existing interview TTL cache and source URL discovery cache remain in
+  place.
