@@ -145,7 +145,8 @@ the same public pages. It is not a mirror or a permanent archive of pict.live.
 
 ## Exposed MCP tools
 
-The server exposes exactly 16 tools through
+The server exposes the original 16 PICT Live tools plus agentic crawl,
+resume, inventory, and inspection tools through
 [`app/tools/mcp_tools.py`](./app/tools/mcp_tools.py).
 
 | Tool | Arguments | Description |
@@ -183,8 +184,9 @@ The server exposes exactly 16 tools through
 
 - Python 3.12 or newer
 - Crawl4AI 0.9.5 or newer (Chromium setup via `crawl4ai-setup`)
-- Ollama is optional for crawling and required only for local-model QA
+- Ollama is optional for deterministic crawling and required for local-model fallback/QA
 - Redis 7 or newer is optional
+- SQLite is used for durable LangGraph checkpoints
 - An MCP-compatible client
 
 ## Local setup on Windows
@@ -255,6 +257,11 @@ See [`.env.example`](./.env.example):
 | `MAX_CONCURRENT_TABS` | `5` | Legacy PICT fetch limit; shared Crawl4AI also uses `CRAWL_CONCURRENCY`. |
 | `CRAWL_CONCURRENCY` | `2` | Shared browser fetch concurrency. |
 | `AGENT_MAX_PAGES` | `25` | Maximum pages per Placed-27 refresh. |
+| `PICT_AGENT_MAX_PAGES` | `1000` | Maximum URLs per PICT Live agentic refresh. |
+| `CRAWL_BATCH_SIZE` | `10` | URLs processed per LangGraph crawl batch. |
+| `LLM_FALLBACK_MAX_PAGES` | `10` | Maximum PICT parser rejections eligible for local LLM fallback per run. |
+| `COVERAGE_RETRY_LIMIT` | `1` | Bounded company-coverage rediscovery passes. |
+| `LANGGRAPH_CHECKPOINT_DB` | `data/checkpoints/langgraph.sqlite3` | Persistent local checkpoint database. |
 | `SITE_CACHE_TTL_SECONDS` | `3600` | Placed-27 page index TTL. |
 | `PLACED27_BASE_URL` | `https://placed-27.pages.dev` | Additional public source. |
 | `LOCAL_LLM_ENABLED` | `true` | Enable local-only Ollama question answering. |
@@ -386,3 +393,82 @@ second Playwright browser lifecycle.
   of relevant pages before making one local model call.
 - PICT's existing interview TTL cache and source URL discovery cache remain in
   place.
+
+
+## Agentic crawl phases and recovery
+
+### PICT Live graph
+
+The \`refresh_live_data\` MCP tool now runs a LangGraph workflow:
+
+1. Discover experience URLs from the sitemap, feed, home page and company directory.
+2. Compare company-directory advertised interview counts with discovered detail-page links.
+3. Crawl URLs in bounded batches through the shared Crawl4AI runtime.
+4. Run the existing deterministic \`ExtractorEngine\` first.
+5. Route only deterministic parser rejections to the local Ollama metadata fallback.
+6. Validate each accepted LLM field against an exact source quote before creating an \`Interview\`.
+7. Retry transient fetch failures once and re-discover company pages with coverage gaps once.
+8. Report discovery gaps, fetch failures, parse rejections, fallback outcomes, page latency and cache action.
+
+The LLM fallback is metadata-only. It does not invent interview rounds or questions, and a company is required to have an exact source quote. Unsupported optional fields remain null.
+
+### Placed-27 graph
+
+Placed-27 uses a generic page model because its live business schema has not yet been verified in every environment. The crawler preserves text, Crawl4AI Markdown, headings, same-host links, HTML tables and JSON-LD. It follows a bounded frontier, retries failed URLs once and reports whether pages remain because the configured page budget was reached.
+
+### Durable runs and resume
+
+LangGraph state is checkpointed to the local SQLite file configured by
+\`LANGGRAPH_CHECKPOINT_DB\`. Each refresh returns a run ID.
+
+- \`pict_live_resume(run_id)\` resumes an interrupted PICT Live crawl.
+- \`placed27_resume(run_id)\` resumes an interrupted Placed-27 crawl.
+
+Do not delete the checkpoint database while a run needs to be resumed. The
+database is local runtime state and is excluded from Git.
+
+### Placed-27 inspection and tools
+
+| Tool | Purpose |
+|---|---|
+| \`placed27_refresh\` | Crawl/index a bounded number of same-host pages; returns run ID and coverage report. |
+| \`placed27_resume\` | Resume a checkpointed Placed-27 crawl. |
+| \`placed27_status\` | Return index and local-model status. |
+| \`placed27_inventory\` | Summarize observed page types, route groups, headings, HTML table columns and JSON-LD types. |
+| \`placed27_list_pages\` | List indexed pages, filtered by route prefix. |
+| \`placed27_list_tables\` | Return actual table headers and rows from one page. |
+| \`placed27_get_page\` | Fetch/read one same-host page. |
+| \`placed27_search\` | BM25 search across visible and structured page content. |
+| \`placed27_ask\` | Local Ollama answer over retrieved pages with source URLs. |
+
+These tools intentionally expose observed data rather than assuming the website
+contains a particular student, company, salary, eligibility, or placement schema.
+Run \`placed27_inventory\` after the first successful local crawl. Its observed
+route and column inventory is the basis for adding further domain-specific tools.
+
+### Real-site evaluation
+
+Run the optional live evaluation harness from the repository root:
+
+\`\`\`powershell
+python scripts/evaluate_live_crawls.py --source all --pict-max-pages 100 --placed-max-pages 25
+\`\`\`
+
+The script fetches three current public PICT Live sample pages, runs the PICT
+agentic crawl, runs the Placed-27 crawl and site inventory, and writes a JSON
+report under \`reports/\`. It records extraction yield, failures, fallback,
+coverage and latency. It requires working network access to both websites.
+It is deliberately not run in ordinary CI because public websites can rate-limit
+or change independently of the code.
+
+### Latency decisions
+
+- One shared Crawl4AI browser runtime for both sites.
+- Two concurrent page fetches by default on memory-constrained machines.
+- Text/light mode and \`domcontentloaded\` readiness instead of waiting for network idle.
+- Batch checkpointing instead of storing a separate full browser context per URL.
+- BM25 ranking before local model Q&A.
+- LLM inference only for rejected PICT pages or explicit Placed-27 Q&A; optional
+  Placed-27 crawl enrichment remains disabled by default.
+- Existing Redis/in-memory TTL caching avoids repeating a crawl for ordinary search calls.
+
