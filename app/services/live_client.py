@@ -15,6 +15,9 @@ from app.parser.extractor import ExtractorEngine
 from app.utils.logger import logger
 
 
+PARTIAL_CACHE_TTL_SECONDS = 180
+
+
 class PICTLiveClient:
     """Live PICT Live client with bounded concurrency and TTL caching."""
 
@@ -31,6 +34,17 @@ class PICTLiveClient:
 
     async def _fetch(self, url: str) -> str:
         return await NavigationEngine.fetch_page_html(url)
+
+    @staticmethod
+    def _validated_cached_interviews(cached: object) -> Optional[List[Interview]]:
+        """Deserialize a non-empty cached dataset, ignoring malformed cache values."""
+        if not isinstance(cached, list) or not cached:
+            return None
+        try:
+            return [Interview.model_validate(item) for item in cached]
+        except Exception as exc:
+            logger.warning(f"Ignoring invalid cached interview data: {exc}")
+            return None
 
     @staticmethod
     def _same_host(url: str, base_url: str) -> bool:
@@ -100,36 +114,58 @@ class PICTLiveClient:
         return result
 
     async def get_all_interviews(self, force_refresh: bool = False) -> List[Interview]:
-        cached = await cache_manager.get(self.data_key)
+        cached = self._validated_cached_interviews(
+            await cache_manager.get(self.data_key)
+        )
         if not force_refresh and cached is not None:
-            return [Interview.model_validate(item) for item in cached]
+            return cached
 
         async with self._crawl_lock:
-            cached = await cache_manager.get(self.data_key)
+            # Re-check inside the lock so concurrent first requests share one crawl.
+            cached = self._validated_cached_interviews(
+                await cache_manager.get(self.data_key)
+            )
             if not force_refresh and cached is not None:
-                return [Interview.model_validate(item) for item in cached]
+                return cached
 
             urls = await self.discover_urls(force_refresh=force_refresh)
             if not urls:
                 logger.warning("No live PICT experience URLs were discovered.")
                 return []
 
+            # A non-empty, validated dataset is worth preserving during a
+            # partial refresh. An empty or malformed cache is not.
+            had_valid_cached_dataset = cached is not None
+
             semaphore = asyncio.Semaphore(max(1, settings.max_concurrent_tabs))
-            failures = 0
+            fetch_failures = 0
+            parse_failures = 0
 
             async def load(url: str) -> Optional[Interview]:
-                nonlocal failures
+                nonlocal fetch_failures, parse_failures
                 async with semaphore:
                     try:
                         html = await self._fetch(url)
-                        item = ExtractorEngine.parse_interview_page(html, url)
-                        if item is None:
-                            failures += 1
-                        return item
                     except Exception as exc:
-                        failures += 1
+                        fetch_failures += 1
                         logger.warning(f"Live fetch failed for {url}: {exc}")
                         return None
+
+                    try:
+                        item = ExtractorEngine.parse_interview_page(html, url)
+                    except Exception as exc:
+                        parse_failures += 1
+                        logger.warning(f"Live parse failed for {url}: {exc}")
+                        return None
+
+                    if item is None:
+                        parse_failures += 1
+                        logger.warning(
+                            "Live parser rejected %s: required experience title/company "
+                            "metadata was not found.",
+                            url,
+                        )
+                    return item
 
             parsed = await asyncio.gather(*(load(url) for url in urls))
             unique: dict[str, Interview] = {}
@@ -137,19 +173,52 @@ class PICTLiveClient:
                 if item is not None:
                     unique[item.source_url] = item
             interviews = list(unique.values())
+            failures = fetch_failures + parse_failures
+            serialized = [item.model_dump() for item in interviews]
 
             if failures == 0:
                 await cache_manager.set(
                     self.data_key,
-                    [item.model_dump() for item in interviews],
+                    serialized,
+                    ttl=settings.cache_ttl_seconds,
+                )
+                logger.info(
+                    "Cached %s live PICT experiences for %s seconds.",
+                    len(interviews),
+                    settings.cache_ttl_seconds,
+                )
+            elif interviews and not had_valid_cached_dataset:
+                # Keep usable first-crawl data briefly. A complete cache remains
+                # protected because partial refreshes never enter this branch.
+                await cache_manager.set(
+                    self.data_key,
+                    serialized,
+                    ttl=PARTIAL_CACHE_TTL_SECONDS,
+                )
+                logger.warning(
+                    "Cached %s partial PICT experiences for %s seconds; "
+                    "%s fetch failures and %s parse rejections.",
+                    len(interviews),
+                    PARTIAL_CACHE_TTL_SECONDS,
+                    fetch_failures,
+                    parse_failures,
                 )
             else:
                 logger.warning(
-                    f"Live crawl completed with {failures}/{len(urls)} failures; "
-                    "partial data will not replace the cache."
+                    "Live crawl was partial: %s/%s failures "
+                    "(%s fetch, %s parse); %s previously cached experiences preserved.",
+                    failures,
+                    len(urls),
+                    fetch_failures,
+                    parse_failures,
+                    len(cached) if cached is not None else 0,
                 )
 
-            logger.info(f"Loaded {len(interviews)} live PICT experiences")
+            logger.info(
+                "Loaded %s live PICT experiences from %s discovered URLs.",
+                len(interviews),
+                len(urls),
+            )
             return interviews
 
     async def find_interviews(
