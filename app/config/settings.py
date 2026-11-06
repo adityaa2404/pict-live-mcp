@@ -16,7 +16,15 @@ class Settings(BaseSettings):
     max_concurrent_tabs: int = Field(default=5, alias="MAX_CONCURRENT_TABS")
     crawl_concurrency: int = Field(default=2, alias="CRAWL_CONCURRENCY")
     agent_max_pages: int = Field(default=25, alias="AGENT_MAX_PAGES")
+    pict_agent_max_pages: int = Field(default=1000, alias="PICT_AGENT_MAX_PAGES")
+    crawl_batch_size: int = Field(default=10, alias="CRAWL_BATCH_SIZE")
+    llm_fallback_max_pages: int = Field(default=10, alias="LLM_FALLBACK_MAX_PAGES")
+    coverage_retry_limit: int = Field(default=1, alias="COVERAGE_RETRY_LIMIT")
     site_cache_ttl_seconds: int = Field(default=3600, alias="SITE_CACHE_TTL_SECONDS")
+    langgraph_checkpoint_db: str = Field(
+        default="data/checkpoints/langgraph.sqlite3",
+        alias="LANGGRAPH_CHECKPOINT_DB",
+    )
 
     placed27_base_url: str = Field(
         default="https://placed-27.pages.dev",
