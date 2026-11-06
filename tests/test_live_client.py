@@ -137,6 +137,7 @@ async def test_current_layout_flows_through_crawler_and_company_search(monkeypat
     assert len(interviews) == 1
     assert len(matches) == 1
     assert matches[0].company == "PhonePe"
+    assert await client.find_interviews(company="Phone Pe") == matches
     assert company_check["exists"] is True
     assert company_check["total_experiences"] == 1
 
@@ -219,7 +220,29 @@ async def test_partial_refresh_never_overwrites_existing_valid_cache(monkeypatch
     fresh = await client.get_all_interviews(force_refresh=True)
 
     assert len(fresh) == 1
-    assert fresh[0].company == "PhonePe"
+    assert fresh[0].company == "Existing Company"
+    assert cache.values[client.data_key] == [old_record]
+    assert cache.set_calls == []
+
+
+@pytest.mark.asyncio
+async def test_refresh_with_no_discovered_urls_returns_existing_valid_cache(monkeypatch):
+    old_record = Interview(
+        id="old-record",
+        source_url="https://www.pict.live/single/old",
+        company="Existing Company",
+        role="SDE",
+    ).model_dump()
+    cache = MemoryCache()
+    client = PICTLiveClient()
+    cache.values[client.data_key] = [old_record]
+    monkeypatch.setattr("app.services.live_client.cache_manager", cache)
+    monkeypatch.setattr(client, "discover_urls", AsyncMock(return_value=[]))
+
+    result = await client.get_all_interviews(force_refresh=True)
+
+    assert len(result) == 1
+    assert result[0].company == "Existing Company"
     assert cache.values[client.data_key] == [old_record]
     assert cache.set_calls == []
 
