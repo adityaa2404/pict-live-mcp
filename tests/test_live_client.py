@@ -142,6 +142,45 @@ async def test_current_layout_flows_through_crawler_and_company_search(monkeypat
 
 
 @pytest.mark.asyncio
+async def test_discovery_parser_and_search_work_together_for_current_layout(monkeypatch):
+    base = "https://www.pict.live"
+    experience_url = f"{base}/single/phonepe-current-layout"
+    sitemap = f"""<?xml version="1.0" encoding="UTF-8"?>
+    <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+      <url><loc>{experience_url}</loc></url>
+    </urlset>"""
+    responses = {
+        f"{base}/sitemap.xml": sitemap,
+        f"{base}/": (
+            f'<a href="{experience_url}">PhonePe experience</a>'
+            '<a href="https://evil.example/single/not-pict">External</a>'
+        ),
+        f"{base}/feed": f'<a href="{experience_url}">Duplicate story link</a>',
+        f"{base}/companies": "<html><body>No experience links here</body></html>",
+        experience_url: PHONEPE_CURRENT_LAYOUT_HTML,
+    }
+
+    async def fetch(url):
+        if url not in responses:
+            raise AssertionError(f"Unexpected URL requested by crawler: {url}")
+        return responses[url]
+
+    cache = MemoryCache()
+    client = PICTLiveClient()
+    monkeypatch.setattr("app.services.live_client.cache_manager", cache)
+    monkeypatch.setattr(client, "_fetch", AsyncMock(side_effect=fetch))
+    monkeypatch.setattr(settings, "max_concurrent_tabs", 2)
+
+    interviews = await client.get_all_interviews()
+    matches = await client.find_interviews(company="PhonePe")
+
+    assert len(interviews) == 1
+    assert interviews[0].company == "PhonePe"
+    assert len(matches) == 1
+    assert cache.values[client.urls_key] == [experience_url]
+
+
+@pytest.mark.asyncio
 async def test_partial_initial_crawl_caches_successful_records_for_short_ttl(monkeypatch):
     pages = {
         "https://www.pict.live/single/phonepe": PHONEPE_CURRENT_LAYOUT_HTML,
