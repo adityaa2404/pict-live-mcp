@@ -123,9 +123,9 @@ The live crawl is implemented in
   additional experience pages.
 - Only same-host URLs are allowed. Navigation outside the configured
   pict.live host is rejected.
-- `NavigationEngine` uses bounded Playwright page concurrency, waits for
-  page content, retries transient navigation failures, and returns rendered
-  HTML.
+- `NavigationEngine` uses the shared Crawl4AI runtime with bounded browser
+  concurrency, page-specific readiness, retries transient navigation failures,
+  and returns rendered HTML.
 - `ExtractorEngine` parses the HTML with BeautifulSoup and lxml.
 - Extracted values are validated as `Interview`, `RoundDetail`, `Profile`,
   and `Comment` models in
