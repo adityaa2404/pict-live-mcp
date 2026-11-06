@@ -167,17 +167,19 @@ class Placed27Client:
 
         bm25 = BM25Okapi([corpus[index] for index in non_empty])
         scores = bm25.get_scores(self._tokens(query))
-        ranked = sorted(
-            (
-                (non_empty[position], float(score))
-                for position, score in enumerate(scores)
-                if score > 0
-            ),
-            key=lambda item: item[1],
-            reverse=True,
-        )
+        query_tokens = set(self._tokens(query))
+        ranked = []
+        for position, score in enumerate(scores):
+            document_tokens = set(corpus[non_empty[position]])
+            overlap = len(query_tokens.intersection(document_tokens))
+            # BM25 can legitimately return 0 for rare terms in a tiny corpus.
+            # Keep exact lexical matches and use overlap as a deterministic tie-breaker.
+            if overlap:
+                ranked.append((non_empty[position], float(score), overlap))
+        ranked.sort(key=lambda item: (item[1], item[2]), reverse=True)
+
         results = []
-        for index, score in ranked[: max(1, min(limit, 20))]:
+        for index, score, overlap in ranked[: max(1, min(limit, 20))]:
             page = pages[index]
             excerpt_source = page.summary or page.text
             query_terms = self._tokens(query)
@@ -193,6 +195,7 @@ class Placed27Client:
                     "url": page.url,
                     "title": page.title,
                     "score": round(float(score), 4),
+                    "matched_terms": overlap,
                     "excerpt": excerpt,
                     "page_type": page.page_type,
                 }
