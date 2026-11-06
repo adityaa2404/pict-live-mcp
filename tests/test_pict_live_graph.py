@@ -202,3 +202,54 @@ async def test_pict_graph_uses_local_llm_only_for_deterministic_parse_rejection(
     assert result["fallback_attempted_urls"] == [url]
     assert result["fallback_succeeded_urls"] == [url]
     local_llm.extract_interview_metadata.assert_awaited_once()
+
+
+
+@pytest.mark.asyncio
+async def test_pict_graph_recovers_a_transient_fetch_failure(monkeypatch):
+    from app.services.live_client import live_client
+
+    url = "https://www.pict.live/single/recoverable"
+    attempts = 0
+
+    async def fetch(target):
+        nonlocal attempts
+        if target == url:
+            attempts += 1
+            if attempts == 1:
+                raise RuntimeError("temporary network failure")
+            return PHONEPE_HTML
+        raise AssertionError(f"Unexpected URL: {target}")
+
+    monkeypatch.setattr(live_client, "discover_urls", AsyncMock(return_value=[url]))
+    monkeypatch.setattr(live_client, "_fetch", fetch)
+    monkeypatch.setattr(settings, "local_llm_enabled", False)
+
+    graph = build_pict_live_graph(checkpointer=MemorySaver())
+    result = await graph.ainvoke(
+        {
+            "max_pages": 5,
+            "urls": [],
+            "cursor": 0,
+            "records": [],
+            "fetch_failed_urls": [],
+            "fetch_failures": [],
+            "fetch_recovery_attempts": 0,
+            "parse_rejected_urls": [],
+            "fallback_attempted_urls": [],
+            "fallback_succeeded_urls": [],
+            "fallback_failed_urls": [],
+            "company_coverage": [],
+            "coverage_retry_count": 0,
+            "discovery_truncated": False,
+            "coverage_report": {},
+            "page_latencies_ms": [],
+            "discovery_report": {},
+        },
+        config={"configurable": {"thread_id": "pict-fetch-recovery-test"}},
+    )
+
+    assert attempts == 2
+    assert len(result["records"]) == 1
+    assert result["fetch_failed_urls"] == []
+    assert result["coverage_report"]["complete"] is True
