@@ -241,6 +241,10 @@ class Placed27Client:
         all_pages = await self._cached_pages()
         selected_urls = {item["url"] for item in results["pages"]}
         selected = [page for page in all_pages if page.url in selected_urls]
+        if not settings.local_llm_enabled:
+            raise RuntimeError(
+                "Local Ollama Q&A is disabled. Set LOCAL_LLM_ENABLED=true to enable it."
+            )
         if not await local_llm.is_available():
             raise RuntimeError(
                 "Local Ollama is not reachable. Start Ollama and pull the configured "
