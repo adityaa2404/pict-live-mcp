@@ -160,6 +160,7 @@ class PICTLiveClient:
             "company_page_experience_urls": len(company_page_urls),
             "company_page_fetch_failures": company_page_fetch_failures,
             "total_experience_urls": len(result),
+            "urls_discovered": len(result),
         }
         if result:
             await cache_manager.set(self.urls_key, result)
