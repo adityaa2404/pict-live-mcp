@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Optional
 from urllib.parse import urlparse
 
@@ -12,6 +13,7 @@ from crawl4ai import (
 )
 
 from app.config.settings import settings
+from app.utils.logger import logger
 
 
 class Crawl4AIHTTPError(RuntimeError):
@@ -50,6 +52,7 @@ class Crawl4AIRuntime:
             crawler = AsyncWebCrawler(config=browser_config)
             await crawler.start()
             self._crawler = crawler
+            logger.info("Crawl4AI browser started (headless={}).", settings.headless)
 
     async def fetch_page(
         self,
@@ -74,14 +77,23 @@ class Crawl4AIRuntime:
         )
 
         async with self._slots:
-            result = await self._crawler.arun(url=url, config=run_config)
+            started = time.perf_counter()
+            logger.info("Crawl started: {}", url)
+            try:
+                result = await self._crawler.arun(url=url, config=run_config)
+            except Exception:
+                logger.exception("Crawl crashed: {}", url)
+                raise
+            elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
 
         status_code = getattr(result, "status_code", None)
         if status_code is not None and 400 <= status_code < 500:
+            logger.warning("Crawl returned HTTP {} for {} ({} ms).", status_code, url, elapsed_ms)
             raise Crawl4AIHTTPError(status_code, url)
 
         if not getattr(result, "success", False):
             detail = getattr(result, "error_message", None) or "Unknown Crawl4AI error"
+            logger.warning("Crawl failed for {} after {} ms: {}", url, elapsed_ms, detail)
             raise RuntimeError(f"Crawl4AI failed for {url}: {detail}")
 
         final_url = getattr(result, "url", url)
@@ -101,6 +113,7 @@ class Crawl4AIRuntime:
                 or getattr(markdown_result, "fit_markdown", None)
                 or ""
             )
+        logger.info("Crawl succeeded: {} ({} ms, {} HTML chars).", url, elapsed_ms, len(html))
         return html, markdown
 
     async def fetch_html(
@@ -124,6 +137,7 @@ class Crawl4AIRuntime:
             crawler, self._crawler = self._crawler, None
             if crawler is not None:
                 await crawler.close()
+                logger.info("Crawl4AI browser closed.")
 
 
 crawl4ai_runtime = Crawl4AIRuntime()
