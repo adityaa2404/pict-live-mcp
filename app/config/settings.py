@@ -23,6 +23,10 @@ class Settings(BaseSettings):
         alias="PLACED27_BASE_URL",
     )
     local_llm_enabled: bool = Field(default=True, alias="LOCAL_LLM_ENABLED")
+    local_llm_enrichment_enabled: bool = Field(
+        default=False,
+        alias="LOCAL_LLM_ENRICHMENT_ENABLED",
+    )
     ollama_base_url: str = Field(
         default="http://127.0.0.1:11434",
         alias="OLLAMA_BASE_URL",
