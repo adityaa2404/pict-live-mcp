@@ -195,6 +195,10 @@ async def test_discovery_follows_company_page_to_find_phonepe_not_in_sitemap(mon
     assert len(interviews) == 1
     assert interviews[0].company == "PhonePe"
     assert interviews[0].source_url == experience_url
+    assert client.last_discovery_report["sitemap_experience_urls"] == 0
+    assert client.last_discovery_report["company_pages_discovered"] == 1
+    assert client.last_discovery_report["company_page_experience_urls"] == 1
+    assert client.last_discovery_report["total_experience_urls"] == 1
 
 
 @pytest.mark.asyncio
@@ -252,6 +256,39 @@ async def test_discovery_parser_and_search_work_together_for_current_layout(monk
     assert interviews[0].company == "PhonePe"
     assert len(matches) == 1
     assert cache.values[client.urls_key] == [experience_url]
+
+
+def test_interview_cache_key_is_versioned_after_parser_and_discovery_changes():
+    client = PICTLiveClient()
+    assert ":experience-urls:v3:" in client.urls_key
+    assert ":experiences:v5:" in client.data_key
+
+
+@pytest.mark.asyncio
+async def test_refresh_report_identifies_failed_and_rejected_experience_urls(monkeypatch):
+    good_url = "https://www.pict.live/single/phonepe"
+    bad_fetch_url = "https://www.pict.live/single/fetch-failed"
+    rejected_url = "https://www.pict.live/single/parse-rejected"
+    pages = {
+        good_url: PHONEPE_CURRENT_LAYOUT_HTML,
+        bad_fetch_url: RuntimeError("simulated timeout"),
+        rejected_url: INVALID_EXPERIENCE_HTML,
+    }
+    cache = MemoryCache()
+    client = build_client(monkeypatch, cache, pages)
+
+    results = await client.get_all_interviews(force_refresh=True)
+
+    assert len(results) == 1
+    report = client.last_crawl_report
+    assert report["urls_discovered"] == 3
+    assert report["fetch_failures"] == 1
+    assert report["parse_failures"] == 1
+    assert report["fetch_failed_urls"] == [bad_fetch_url]
+    assert report["parse_rejected_urls"] == [rejected_url]
+    assert report["records_parsed"] == 1
+    assert report["records_returned"] == 1
+    assert report["cache_action"] == "partial_initial_cached"
 
 
 @pytest.mark.asyncio
@@ -337,6 +374,9 @@ async def test_successful_crawl_uses_normal_configured_ttl(monkeypatch):
     assert key == client.data_key
     assert len(records) == 2
     assert ttl == settings.cache_ttl_seconds
+    assert client.last_crawl_report["cache_action"] == "full_refresh_cached"
+    assert client.last_crawl_report["fetch_failures"] == 0
+    assert client.last_crawl_report["parse_failures"] == 0
 
 
 @pytest.mark.asyncio
