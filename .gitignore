@@ -8,3 +8,6 @@ venv/
 session.json
 .DS_Store
 .github/modernize/
+# Local LangGraph checkpoints and evaluation output
+data/checkpoints/
+reports/*.json
