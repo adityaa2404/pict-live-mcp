@@ -26,24 +26,22 @@ class NavigationEngine:
         )
 
     @staticmethod
-    async def fetch_page_html(url: str, retries: int = 2) -> str:
+    async def fetch_page_html(url: str, retries: int = 1) -> str:
         if not NavigationEngine._is_allowed_url(url):
             raise ValueError("Refusing to navigate outside the configured PICT Live host.")
 
         path = urlparse(url).path.rstrip("/")
         is_sitemap = path.lower().endswith(".xml")
-        is_experience = path.startswith("/single/")
-        wait_for = None
-        if not is_sitemap:
-            wait_for = "css:h1" if is_experience else 'css:a[href*="/single/"]'
-
+        # Do not block navigation on selectors such as h1 or listing links.
+        # Some valid pages render these late or use a different layout. The
+        # deterministic parser decides whether the returned HTML is useful.
         for attempt in range(1, retries + 2):
             try:
                 return await crawl4ai_runtime.fetch_html(
                     url,
-                    wait_for=wait_for,
+                    wait_for=None,
                     bypass_cache=True,
-                    scan_full_page=not is_sitemap and not is_experience,
+                    scan_full_page=not is_sitemap and not path.startswith("/single/"),
                 )
             except Crawl4AIHTTPError as exc:
                 raise NonRetryableNavigationError(str(exc)) from exc
