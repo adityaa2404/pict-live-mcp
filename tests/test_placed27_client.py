@@ -84,3 +84,56 @@ async def test_refresh_caches_graph_output(monkeypatch):
     assert result["pages_visited"] == 1
     assert result["llm_status"] == "ollama_unavailable_skipped"
     assert len(cache.set_calls) == 1
+
+
+
+@pytest.mark.asyncio
+async def test_partial_refresh_preserves_cached_pages_that_fail_this_run(monkeypatch):
+    cache = MemoryCache()
+    client = Placed27Client()
+    old_page = CrawledPage(
+        url="https://placed-27.pages.dev/old",
+        title="Previously indexed",
+        text="Previously available public content.",
+    )
+    cache.values[client.cache_key] = [old_page.model_dump()]
+    monkeypatch.setattr("app.services.placed27_client.cache_manager", cache)
+
+    class PartialGraph:
+        async def ainvoke(self, state, config=None):
+            fresh = CrawledPage(
+                url="https://placed-27.pages.dev/new",
+                title="New page",
+                text="New public content.",
+            )
+            return {
+                "visited": [
+                    state["start_url"],
+                    "https://placed-27.pages.dev/old",
+                    "https://placed-27.pages.dev/new",
+                ],
+                "documents": [fresh.model_dump()],
+                "failures": [
+                    {
+                        "url": "https://placed-27.pages.dev/old",
+                        "error": "simulated timeout",
+                    }
+                ],
+                "llm_status": "not_needed",
+                "llm_enriched_pages": [],
+            }
+
+    monkeypatch.setattr(
+        "app.services.placed27_client.build_placed27_graph",
+        lambda: PartialGraph(),
+    )
+
+    report = await client.refresh(force=True, max_pages=5)
+    cached = await client._cached_pages()
+
+    assert {page.url for page in cached} == {
+        "https://placed-27.pages.dev/old",
+        "https://placed-27.pages.dev/new",
+    }
+    assert report["cache_action"] == "merged_partial_refresh"
+    assert report["pages_indexed"] == 2
