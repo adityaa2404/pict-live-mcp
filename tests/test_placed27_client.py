@@ -137,3 +137,38 @@ async def test_partial_refresh_preserves_cached_pages_that_fail_this_run(monkeyp
     }
     assert report["cache_action"] == "merged_partial_refresh"
     assert report["pages_indexed"] == 2
+
+
+
+@pytest.mark.asyncio
+async def test_inventory_and_table_tools_report_observed_schema(monkeypatch):
+    cache = MemoryCache()
+    client = Placed27Client()
+    page = CrawledPage(
+        url="https://placed-27.pages.dev/companies",
+        title="Company Placement Overview",
+        text="Companies and their placement roles.",
+        headings=["Companies", "Placement Overview"],
+        tables=[
+            [
+                ["Company", "Role", "Package"],
+                ["Acme", "SDE", "12 LPA"],
+                ["Beta", "Analyst", "8 LPA"],
+            ]
+        ],
+        json_ld=[{"@type": "Organization", "name": "Acme"}],
+        page_type="company",
+    )
+    cache.values[client.cache_key] = [page.model_dump()]
+    monkeypatch.setattr("app.services.placed27_client.cache_manager", cache)
+
+    inventory = await client.inventory()
+    pages = await client.list_pages()
+    tables = await client.list_tables("/companies")
+
+    assert inventory["pages_indexed"] == 1
+    assert inventory["page_types"] == {"company": 1}
+    assert inventory["json_ld_types"] == {"Organization": 1}
+    assert inventory["table_schemas"][0]["columns"] == ["Company", "Role", "Package"]
+    assert pages["pages"][0]["url"].endswith("/companies")
+    assert tables["tables"][0]["rows"][1] == ["Beta", "Analyst", "8 LPA"]
