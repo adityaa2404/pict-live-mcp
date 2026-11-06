@@ -40,6 +40,7 @@ class Settings(BaseSettings):
         alias="OLLAMA_BASE_URL",
     )
     ollama_model: str = Field(default="qwen3.5:0.8b", alias="OLLAMA_MODEL")
+    ollama_num_ctx: int = Field(default=4096, alias="OLLAMA_NUM_CTX")
 
     redis_host: str = Field(default="localhost", alias="REDIS_HOST")
     redis_port: int = Field(default=6379, alias="REDIS_PORT")
