@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 from typing import Any, Dict, List
@@ -22,7 +23,7 @@ class Placed27Client:
         self.base_url = settings.placed27_base_url.rstrip("/")
         self._scope = hashlib.sha1(self.base_url.casefold().encode("utf-8")).hexdigest()[:12]
         self.cache_key = f"placed27:pages:v1:{self._scope}"
-        self._refresh_lock = __import__("asyncio").Lock()
+        self._refresh_lock = asyncio.Lock()
         self.last_report: Dict[str, Any] = {}
 
     def _normalise_target(self, path_or_url: str) -> str:
@@ -167,7 +168,11 @@ class Placed27Client:
         bm25 = BM25Okapi([corpus[index] for index in non_empty])
         scores = bm25.get_scores(self._tokens(query))
         ranked = sorted(
-            zip(non_empty, scores),
+            (
+                (non_empty[position], float(score))
+                for position, score in enumerate(scores)
+                if score > 0
+            ),
             key=lambda item: item[1],
             reverse=True,
         )
