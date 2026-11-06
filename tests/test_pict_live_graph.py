@@ -223,6 +223,7 @@ async def test_pict_graph_recovers_a_transient_fetch_failure(monkeypatch):
 
     monkeypatch.setattr(live_client, "discover_urls", AsyncMock(return_value=[url]))
     monkeypatch.setattr(live_client, "_fetch", fetch)
+    monkeypatch.setattr(live_client, "last_discovery_report", {}, raising=False)
     monkeypatch.setattr(settings, "local_llm_enabled", False)
 
     graph = build_pict_live_graph(checkpointer=MemorySaver())
