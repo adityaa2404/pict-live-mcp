@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 import hashlib
 import re
 import uuid
@@ -195,11 +196,16 @@ class Placed27Client:
             if self._normalise_target(page.url) == target:
                 return page.model_dump()
 
-        html = await crawl4ai_runtime.fetch_html(
+        html, markdown = await crawl4ai_runtime.fetch_page(
             target,
             bypass_cache=False,
         )
-        page = SiteExtractor.extract(target, html, base_url=self.base_url)
+        page = SiteExtractor.extract(
+            target,
+            html,
+            markdown=markdown,
+            base_url=self.base_url,
+        )
         pages.append(page)
         await cache_manager.set(
             self.cache_key,
@@ -207,6 +213,126 @@ class Placed27Client:
             ttl=settings.site_cache_ttl_seconds,
         )
         return page.model_dump()
+
+    async def inventory(self, refresh_first: bool = False) -> Dict[str, Any]:
+        """Describe the observed site structure without assuming a business schema."""
+        pages = await self._cached_pages()
+        refresh_report = None
+        if refresh_first or not pages:
+            refresh_report = await self.refresh(
+                force=refresh_first,
+                max_pages=settings.agent_max_pages,
+            )
+            pages = await self._cached_pages()
+
+        page_types = Counter(page.page_type for page in pages)
+        route_counts = Counter()
+        jsonld_types = Counter()
+        table_schemas = []
+        headings = Counter()
+        for page in pages:
+            path = urlparse(page.url).path.strip("/")
+            route = path.split("/", 1)[0] if path else "/"
+            route_counts[route] += 1
+            headings.update(heading for heading in page.headings if heading)
+            for item in page.json_ld:
+                value = item.get("@type")
+                if isinstance(value, list):
+                    jsonld_types.update(str(entry) for entry in value)
+                elif value:
+                    jsonld_types[str(value)] += 1
+            for index, table in enumerate(page.tables):
+                headers = table[0] if table else []
+                table_schemas.append(
+                    {
+                        "url": page.url,
+                        "title": page.title,
+                        "table_index": index,
+                        "columns": headers,
+                        "row_count": max(0, len(table) - 1),
+                    }
+                )
+
+        return {
+            "source_url": self.base_url,
+            "pages_indexed": len(pages),
+            "page_types": dict(page_types),
+            "route_groups": dict(route_counts),
+            "json_ld_types": dict(jsonld_types),
+            "common_headings": [
+                {"heading": heading, "pages": count}
+                for heading, count in headings.most_common(50)
+            ],
+            "table_schemas": table_schemas[:200],
+            "refresh_report": refresh_report or self.last_report or None,
+            "warning": (
+                "This inventory describes observed public markup only. "
+                "It does not infer authenticated or hidden application data."
+            ),
+        }
+
+    async def list_pages(
+        self,
+        limit: int = 100,
+        path_prefix: str = "",
+    ) -> Dict[str, Any]:
+        pages = await self._cached_pages()
+        prefix = path_prefix.strip().casefold().strip("/")
+        selected = []
+        for page in pages:
+            route = urlparse(page.url).path.strip("/").casefold()
+            if prefix and not route.startswith(prefix):
+                continue
+            selected.append(
+                {
+                    "url": page.url,
+                    "title": page.title,
+                    "page_type": page.page_type,
+                    "headings": page.headings[:20],
+                    "internal_links": len(page.links),
+                    "table_count": len(page.tables),
+                    "json_ld_types": sorted(
+                        {
+                            str(value)
+                            for item in page.json_ld
+                            for value in (
+                                item.get("@type", [])
+                                if isinstance(item.get("@type"), list)
+                                else [item.get("@type")]
+                            )
+                            if value
+                        }
+                    ),
+                    "text_characters": len(page.retrieval_text()),
+                }
+            )
+        cap = max(1, min(limit, 500))
+        return {
+            "total_matching": len(selected),
+            "returned": min(len(selected), cap),
+            "pages": selected[:cap],
+        }
+
+    async def list_tables(self, path_or_url: str) -> Dict[str, Any]:
+        page_data = await self.get_page(path_or_url)
+        page = CrawledPage.model_validate(page_data)
+        tables = []
+        for index, rows in enumerate(page.tables):
+            tables.append(
+                {
+                    "table_index": index,
+                    "columns": rows[0] if rows else [],
+                    "row_count": max(0, len(rows) - 1),
+                    "rows": rows[:101],
+                    "truncated": len(rows) > 101,
+                }
+            )
+        return {
+            "url": page.url,
+            "title": page.title,
+            "tables_found": len(tables),
+            "tables": tables,
+        }
 
     @staticmethod
     def _tokens(value: str) -> List[str]:
