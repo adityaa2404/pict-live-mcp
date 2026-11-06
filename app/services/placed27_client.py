@@ -190,7 +190,7 @@ class Placed27Client:
 
         corpus = [
             self._tokens(
-                " ".join([page.title, " ".join(page.headings), page.text, page.summary])
+                " ".join([page.retrieval_text(), page.summary])
             )
             for page in pages
         ]
