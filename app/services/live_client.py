@@ -161,9 +161,8 @@ class PICTLiveClient:
                     if item is None:
                         parse_failures += 1
                         logger.warning(
-                            "Live parser rejected %s: required experience title/company "
-                            "metadata was not found.",
-                            url,
+                            f"Live parser rejected {url}: required experience "
+                            "title/company metadata was not found."
                         )
                     return item
 
@@ -183,9 +182,8 @@ class PICTLiveClient:
                     ttl=settings.cache_ttl_seconds,
                 )
                 logger.info(
-                    "Cached %s live PICT experiences for %s seconds.",
-                    len(interviews),
-                    settings.cache_ttl_seconds,
+                    f"Cached {len(interviews)} live PICT experiences for "
+                    f"{settings.cache_ttl_seconds} seconds."
                 )
             elif interviews and not had_valid_cached_dataset:
                 # Keep usable first-crawl data briefly. A complete cache remains
@@ -196,28 +194,21 @@ class PICTLiveClient:
                     ttl=PARTIAL_CACHE_TTL_SECONDS,
                 )
                 logger.warning(
-                    "Cached %s partial PICT experiences for %s seconds; "
-                    "%s fetch failures and %s parse rejections.",
-                    len(interviews),
-                    PARTIAL_CACHE_TTL_SECONDS,
-                    fetch_failures,
-                    parse_failures,
+                    f"Cached {len(interviews)} partial PICT experiences for "
+                    f"{PARTIAL_CACHE_TTL_SECONDS} seconds; "
+                    f"{fetch_failures} fetch failures and {parse_failures} parse rejections."
                 )
             else:
                 logger.warning(
-                    "Live crawl was partial: %s/%s failures "
-                    "(%s fetch, %s parse); %s previously cached experiences preserved.",
-                    failures,
-                    len(urls),
-                    fetch_failures,
-                    parse_failures,
-                    len(cached) if cached is not None else 0,
+                    f"Live crawl was partial: {failures}/{len(urls)} failures "
+                    f"({fetch_failures} fetch, {parse_failures} parse); "
+                    f"{len(cached) if cached is not None else 0} previously "
+                    "cached experiences preserved."
                 )
 
             logger.info(
-                "Loaded %s live PICT experiences from %s discovered URLs.",
-                len(interviews),
-                len(urls),
+                f"Loaded {len(interviews)} live PICT experiences "
+                f"from {len(urls)} discovered URLs."
             )
             return interviews
 
