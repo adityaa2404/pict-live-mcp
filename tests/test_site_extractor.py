@@ -36,3 +36,5 @@ def test_site_extractor_keeps_source_tables_jsonld_and_only_same_host_links():
     assert page.json_ld[0]["name"] == "Example Org"
     assert "Public information from the page." in page.text
     assert page.markdown == "# Placement Overview"
+    assert "Example Org" in page.retrieval_text()
+    assert "Acme | SDE Intern" in page.retrieval_text()
