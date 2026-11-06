@@ -108,7 +108,7 @@ class PICTLiveClient:
             f"{self.base_url}/feed",
             f"{self.base_url}/companies",
         ]
-        company_urls: set[str] = set()
+        company_entries: List[dict] = []
         for seed in seeds:
             try:
                 html = await self._fetch(seed)
@@ -116,49 +116,91 @@ class PICTLiveClient:
                     ExtractorEngine.discover_experience_urls(html, self.base_url)
                 )
                 if seed.endswith("/companies"):
-                    company_urls.update(
-                        ExtractorEngine.discover_company_urls(html, self.base_url)
+                    company_entries = ExtractorEngine.discover_company_entries(
+                        html, self.base_url
                     )
             except Exception as exc:
                 logger.warning(f"Discovery failed for {seed}: {exc}")
 
         urls.update(listing_urls)
 
-        # Company cards can expose older or filtered experiences that are not
-        # included in the sitemap or global feed. Record failures separately so
-        # missing company records can be traced to discovery rather than parsing.
+        # Company cards advertise expected experience counts. Use these counts
+        # as a coverage signal, not as proof that a record has been extracted.
         semaphore = asyncio.Semaphore(max(1, settings.max_concurrent_tabs))
         company_page_fetch_failures: List[str] = []
         company_page_urls: set[str] = set()
 
-        async def load_company_page(company_url: str) -> set[str]:
+        async def load_company_page(entry: dict, attempt: int = 1) -> set[str]:
+            company_url = entry["url"]
             async with semaphore:
                 try:
                     html = await self._fetch(company_url)
                     found = set(
                         ExtractorEngine.discover_experience_urls(html, self.base_url)
                     )
+                    entry["discovered_urls"] = sorted(
+                        set(entry.get("discovered_urls", [])) | found
+                    )
+                    entry["discovered_count"] = len(entry["discovered_urls"])
+                    entry["coverage_gap"] = max(
+                        0,
+                        entry["expected_interviews"] - entry["discovered_count"],
+                    )
+                    entry["coverage_attempts"] = attempt
                     company_page_urls.update(found)
                     return found
                 except Exception as exc:
-                    company_page_fetch_failures.append(company_url)
-                    logger.warning(f"Company-page discovery failed for {company_url}: {exc}")
+                    if company_url not in company_page_fetch_failures:
+                        company_page_fetch_failures.append(company_url)
+                    logger.warning(
+                        f"Company-page discovery failed for {company_url} "
+                        f"(attempt {attempt}): {exc}"
+                    )
                     return set()
 
-        if company_urls:
+        if company_entries:
             company_results = await asyncio.gather(
-                *(load_company_page(url) for url in sorted(company_urls))
+                *(load_company_page(entry) for entry in company_entries)
             )
             for discovered in company_results:
                 urls.update(discovered)
 
+            # One adaptive re-fetch for cards whose advertised count is not
+            # represented by detail-page links. This is deliberately bounded.
+            for attempt in range(2, 2 + max(0, settings.coverage_retry_limit)):
+                gaps = [
+                    entry for entry in company_entries
+                    if entry["coverage_gap"] > 0
+                ]
+                if not gaps:
+                    break
+                retry_results = await asyncio.gather(
+                    *(load_company_page(entry, attempt=attempt) for entry in gaps)
+                )
+                for discovered in retry_results:
+                    urls.update(discovered)
+
         result = sorted(urls)
+        coverage_gaps = [
+            {
+                "company": entry["company"],
+                "company_url": entry["url"],
+                "expected_interviews": entry["expected_interviews"],
+                "discovered_interviews": entry["discovered_count"],
+                "missing_links": entry["coverage_gap"],
+                "attempts": entry["coverage_attempts"],
+            }
+            for entry in company_entries
+            if entry["coverage_gap"] > 0
+        ]
         self.last_discovery_report = {
             "sitemap_experience_urls": len(sitemap_urls),
             "listing_experience_urls": len(listing_urls),
-            "company_pages_discovered": len(company_urls),
+            "company_pages_discovered": len(company_entries),
             "company_page_experience_urls": len(company_page_urls),
             "company_page_fetch_failures": company_page_fetch_failures,
+            "company_coverage": company_entries,
+            "coverage_gaps": coverage_gaps,
             "total_experience_urls": len(result),
             "urls_discovered": len(result),
         }
