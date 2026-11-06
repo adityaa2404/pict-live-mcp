@@ -29,14 +29,23 @@ async def test_graph_expands_same_host_frontier_without_calling_llm(monkeypatch)
         """,
     }
 
-    async def fake_fetch(url, **kwargs):
+    async def fake_fetch_page(url, **kwargs):
+        if url not in pages:
+            raise AssertionError(f"Unexpected page URL: {url}")
+        return pages[url], ""
+
+    async def fake_fetch_html(url, **kwargs):
         if url.endswith("/sitemap.xml"):
             raise RuntimeError("No sitemap")
-        return pages[url]
+        raise AssertionError(f"Unexpected raw HTML URL: {url}")
 
     monkeypatch.setattr(
+        "app.agent.placed27_graph.crawl4ai_runtime.fetch_page",
+        fake_fetch_page,
+    )
+    monkeypatch.setattr(
         "app.agent.placed27_graph.crawl4ai_runtime.fetch_html",
-        fake_fetch,
+        fake_fetch_html,
     )
     monkeypatch.setattr(settings, "local_llm_enabled", False)
 
