@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import re
 from typing import Any, Dict, List
-from urllib.parse import urljoin, urlparse
+from urllib.parse import parse_qsl, urlencode, urljoin, urlparse
 
 from rank_bm25 import BM25Okapi
 
@@ -36,7 +36,15 @@ class Placed27Client:
             or parsed.password
         ):
             raise ValueError("Placed-27 tools only allow URLs on the configured source host.")
-        return parsed._replace(fragment="", query="").geturl().rstrip("/")
+        tracking = {"fbclid", "gclid", "dclid", "msclkid", "mc_cid", "mc_eid"}
+        query = urlencode(
+            sorted(
+                (key, value)
+                for key, value in parse_qsl(parsed.query, keep_blank_values=True)
+                if not key.casefold().startswith("utm_") and key.casefold() not in tracking
+            )
+        )
+        return parsed._replace(fragment="", query=query).geturl().rstrip("/")
 
     async def _cached_pages(self) -> List[CrawledPage]:
         raw = await cache_manager.get(self.cache_key)
