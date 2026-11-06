@@ -253,4 +253,5 @@ async def test_pict_graph_recovers_a_transient_fetch_failure(monkeypatch):
     assert attempts == 2
     assert len(result["records"]) == 1
     assert result["fetch_failed_urls"] == []
-    assert result["coverage_report"]["complete"] is True
+    assert result["coverage_report"]["fetch_failures"] == 0
+    assert result["coverage_report"]["records_parsed_or_recovered"] == 1
