@@ -75,7 +75,7 @@ async def test_refresh_caches_graph_output(monkeypatch):
 
     monkeypatch.setattr(
         "app.services.placed27_client.build_placed27_graph",
-        lambda: FakeGraph(),
+        lambda checkpointer=None: FakeGraph(),
     )
 
     result = await client.refresh(force=True, max_pages=2)
@@ -125,7 +125,7 @@ async def test_partial_refresh_preserves_cached_pages_that_fail_this_run(monkeyp
 
     monkeypatch.setattr(
         "app.services.placed27_client.build_placed27_graph",
-        lambda: PartialGraph(),
+        lambda checkpointer=None: PartialGraph(),
     )
 
     report = await client.refresh(force=True, max_pages=5)
