@@ -84,8 +84,14 @@ class ExtractorEngine:
     def _header_fallbacks(soup: BeautifulSoup, body: str):
         lines = [line.strip() for line in body.splitlines() if line.strip()]
         h1 = soup.find("h1")
+        # Current PICT Live pages append status badges (for example, "Fresh")
+        # to this label. Match the stable prefix instead of requiring an exact line.
         header_index = next(
-            (i for i, line in enumerate(lines) if line.casefold() == "interview experience"),
+            (
+                i
+                for i, line in enumerate(lines)
+                if re.match(r"^interview\s+experience\b", line, re.I)
+            ),
             None,
         )
 

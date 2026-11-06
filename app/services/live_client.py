@@ -12,7 +12,11 @@ from app.cache.manager import cache_manager
 from app.config.settings import settings
 from app.models.schemas import Interview, Profile
 from app.parser.extractor import ExtractorEngine
+from app.services.search import SearchEngine
 from app.utils.logger import logger
+
+
+PARTIAL_CACHE_TTL_SECONDS = 180
 
 
 class PICTLiveClient:
@@ -31,6 +35,17 @@ class PICTLiveClient:
 
     async def _fetch(self, url: str) -> str:
         return await NavigationEngine.fetch_page_html(url)
+
+    @staticmethod
+    def _validated_cached_interviews(cached: object) -> Optional[List[Interview]]:
+        """Deserialize a non-empty cached dataset, ignoring malformed cache values."""
+        if not isinstance(cached, list) or not cached:
+            return None
+        try:
+            return [Interview.model_validate(item) for item in cached]
+        except Exception as exc:
+            logger.warning(f"Ignoring invalid cached interview data: {exc}")
+            return None
 
     @staticmethod
     def _same_host(url: str, base_url: str) -> bool:
@@ -100,36 +115,63 @@ class PICTLiveClient:
         return result
 
     async def get_all_interviews(self, force_refresh: bool = False) -> List[Interview]:
-        cached = await cache_manager.get(self.data_key)
+        cached = self._validated_cached_interviews(
+            await cache_manager.get(self.data_key)
+        )
         if not force_refresh and cached is not None:
-            return [Interview.model_validate(item) for item in cached]
+            return cached
 
         async with self._crawl_lock:
-            cached = await cache_manager.get(self.data_key)
+            # Re-check inside the lock so concurrent first requests share one crawl.
+            cached = self._validated_cached_interviews(
+                await cache_manager.get(self.data_key)
+            )
             if not force_refresh and cached is not None:
-                return [Interview.model_validate(item) for item in cached]
+                return cached
 
             urls = await self.discover_urls(force_refresh=force_refresh)
             if not urls:
                 logger.warning("No live PICT experience URLs were discovered.")
+                if cached is not None:
+                    logger.warning(
+                        f"Returning {len(cached)} previously cached experiences "
+                        "because discovery returned no URLs."
+                    )
+                    return cached
                 return []
 
+            # A non-empty, validated dataset is worth preserving during a
+            # partial refresh. An empty or malformed cache is not.
+            had_valid_cached_dataset = cached is not None
+
             semaphore = asyncio.Semaphore(max(1, settings.max_concurrent_tabs))
-            failures = 0
+            fetch_failures = 0
+            parse_failures = 0
 
             async def load(url: str) -> Optional[Interview]:
-                nonlocal failures
+                nonlocal fetch_failures, parse_failures
                 async with semaphore:
                     try:
                         html = await self._fetch(url)
-                        item = ExtractorEngine.parse_interview_page(html, url)
-                        if item is None:
-                            failures += 1
-                        return item
                     except Exception as exc:
-                        failures += 1
+                        fetch_failures += 1
                         logger.warning(f"Live fetch failed for {url}: {exc}")
                         return None
+
+                    try:
+                        item = ExtractorEngine.parse_interview_page(html, url)
+                    except Exception as exc:
+                        parse_failures += 1
+                        logger.warning(f"Live parse failed for {url}: {exc}")
+                        return None
+
+                    if item is None:
+                        parse_failures += 1
+                        logger.warning(
+                            f"Live parser returned no interview record for {url}; "
+                            "the page may lack the minimum title/company content."
+                        )
+                    return item
 
             parsed = await asyncio.gather(*(load(url) for url in urls))
             unique: dict[str, Interview] = {}
@@ -137,19 +179,46 @@ class PICTLiveClient:
                 if item is not None:
                     unique[item.source_url] = item
             interviews = list(unique.values())
+            failures = fetch_failures + parse_failures
+            serialized = [item.model_dump() for item in interviews]
 
             if failures == 0:
                 await cache_manager.set(
                     self.data_key,
-                    [item.model_dump() for item in interviews],
+                    serialized,
+                    ttl=settings.cache_ttl_seconds,
+                )
+                logger.info(
+                    f"Cached {len(interviews)} live PICT experiences for "
+                    f"{settings.cache_ttl_seconds} seconds."
+                )
+            elif interviews and not had_valid_cached_dataset:
+                # Keep usable first-crawl data briefly. A complete cache remains
+                # protected because partial refreshes never enter this branch.
+                await cache_manager.set(
+                    self.data_key,
+                    serialized,
+                    ttl=PARTIAL_CACHE_TTL_SECONDS,
+                )
+                logger.warning(
+                    f"Cached {len(interviews)} partial PICT experiences for "
+                    f"{PARTIAL_CACHE_TTL_SECONDS} seconds; "
+                    f"{fetch_failures} fetch failures and {parse_failures} parse rejections."
                 )
             else:
                 logger.warning(
-                    f"Live crawl completed with {failures}/{len(urls)} failures; "
-                    "partial data will not replace the cache."
+                    f"Live crawl was partial: {failures}/{len(urls)} failures "
+                    f"({fetch_failures} fetch, {parse_failures} parse); "
+                    f"{len(cached) if cached is not None else 0} previously "
+                    "cached experiences preserved."
                 )
+                if had_valid_cached_dataset:
+                    return cached
 
-            logger.info(f"Loaded {len(interviews)} live PICT experiences")
+            logger.info(
+                f"Loaded {len(interviews)} live PICT experiences "
+                f"from {len(urls)} discovered URLs."
+            )
             return interviews
 
     async def find_interviews(
@@ -162,8 +231,7 @@ class PICTLiveClient:
 
         interviews = await self.get_all_interviews()
         if company:
-            needle = company.strip().casefold()
-            interviews = [x for x in interviews if needle in x.company.casefold()]
+            interviews = SearchEngine(interviews).search_by_company(company)
         if role:
             needle = role.strip().casefold()
             interviews = [x for x in interviews if x.role and needle in x.role.casefold()]
