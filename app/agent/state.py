@@ -14,3 +14,7 @@ class SiteCrawlState(TypedDict, total=False):
     llm_candidate_urls: list[str]
     llm_enriched_pages: list[str]
     llm_status: str
+    recovered_urls: list[str]
+    recovery_attempts: int
+    coverage_report: dict[str, Any]
+    frontier_truncated: bool
