@@ -34,6 +34,8 @@ class PICTLiveClient:
         self.data_key = f"pict-live:experiences:v5:{self._scope}"
         self.profile_key_prefix = f"pict-live:profile:v2:{self._scope}:"
         self._crawl_lock = asyncio.Lock()
+        self.last_discovery_report: dict = {}
+        self.last_crawl_report: dict = {}
 
     async def _fetch(self, url: str) -> str:
         return await NavigationEngine.fetch_page_html(url)
@@ -97,7 +99,9 @@ class PICTLiveClient:
             if cached is not None:
                 return list(cached)
 
-        urls = await self._discover_from_sitemap(f"{self.base_url}/sitemap.xml")
+        sitemap_urls = await self._discover_from_sitemap(f"{self.base_url}/sitemap.xml")
+        urls = set(sitemap_urls)
+        listing_urls: set[str] = set()
 
         seeds = [
             f"{self.base_url}/",
@@ -108,7 +112,9 @@ class PICTLiveClient:
         for seed in seeds:
             try:
                 html = await self._fetch(seed)
-                urls.update(ExtractorEngine.discover_experience_urls(html, self.base_url))
+                listing_urls.update(
+                    ExtractorEngine.discover_experience_urls(html, self.base_url)
+                )
                 if seed.endswith("/companies"):
                     company_urls.update(
                         ExtractorEngine.discover_company_urls(html, self.base_url)
@@ -116,19 +122,26 @@ class PICTLiveClient:
             except Exception as exc:
                 logger.warning(f"Discovery failed for {seed}: {exc}")
 
-        # The directory's company cards lead to pages that list the individual
-        # interviews. Sitemap/feed discovery alone can omit older or filtered
-        # records, so follow every company card that explicitly reports interviews.
+        urls.update(listing_urls)
+
+        # Company cards can expose older or filtered experiences that are not
+        # included in the sitemap or global feed. Record failures separately so
+        # missing company records can be traced to discovery rather than parsing.
         semaphore = asyncio.Semaphore(max(1, settings.max_concurrent_tabs))
+        company_page_fetch_failures: List[str] = []
+        company_page_urls: set[str] = set()
 
         async def load_company_page(company_url: str) -> set[str]:
             async with semaphore:
                 try:
                     html = await self._fetch(company_url)
-                    return set(
+                    found = set(
                         ExtractorEngine.discover_experience_urls(html, self.base_url)
                     )
+                    company_page_urls.update(found)
+                    return found
                 except Exception as exc:
+                    company_page_fetch_failures.append(company_url)
                     logger.warning(f"Company-page discovery failed for {company_url}: {exc}")
                     return set()
 
@@ -140,6 +153,14 @@ class PICTLiveClient:
                 urls.update(discovered)
 
         result = sorted(urls)
+        self.last_discovery_report = {
+            "sitemap_experience_urls": len(sitemap_urls),
+            "listing_experience_urls": len(listing_urls),
+            "company_pages_discovered": len(company_urls),
+            "company_page_experience_urls": len(company_page_urls),
+            "company_page_fetch_failures": company_page_fetch_failures,
+            "total_experience_urls": len(result),
+        }
         if result:
             await cache_manager.set(self.urls_key, result)
         return result
@@ -162,6 +183,20 @@ class PICTLiveClient:
             urls = await self.discover_urls(force_refresh=force_refresh)
             if not urls:
                 logger.warning("No live PICT experience URLs were discovered.")
+                self.last_crawl_report = {
+                    **self.last_discovery_report,
+                    "fetch_failures": 0,
+                    "parse_failures": 0,
+                    "fetch_failed_urls": [],
+                    "parse_rejected_urls": [],
+                    "records_parsed": 0,
+                    "records_returned": len(cached) if cached is not None else 0,
+                    "cache_action": (
+                        "preserved_previous_cache"
+                        if cached is not None
+                        else "no_cache_available"
+                    ),
+                }
                 if cached is not None:
                     logger.warning(
                         f"Returning {len(cached)} previously cached experiences "
@@ -177,6 +212,8 @@ class PICTLiveClient:
             semaphore = asyncio.Semaphore(max(1, settings.max_concurrent_tabs))
             fetch_failures = 0
             parse_failures = 0
+            fetch_failed_urls: List[str] = []
+            parse_rejected_urls: List[str] = []
 
             async def load(url: str) -> Optional[Interview]:
                 nonlocal fetch_failures, parse_failures
@@ -185,6 +222,7 @@ class PICTLiveClient:
                         html = await self._fetch(url)
                     except Exception as exc:
                         fetch_failures += 1
+                        fetch_failed_urls.append(url)
                         logger.warning(f"Live fetch failed for {url}: {exc}")
                         return None
 
@@ -192,11 +230,13 @@ class PICTLiveClient:
                         item = ExtractorEngine.parse_interview_page(html, url)
                     except Exception as exc:
                         parse_failures += 1
+                        parse_rejected_urls.append(url)
                         logger.warning(f"Live parse failed for {url}: {exc}")
                         return None
 
                     if item is None:
                         parse_failures += 1
+                        parse_rejected_urls.append(url)
                         logger.warning(
                             f"Live parser returned no interview record for {url}; "
                             "the page may lack the minimum title/company content."
@@ -211,8 +251,19 @@ class PICTLiveClient:
             interviews = list(unique.values())
             failures = fetch_failures + parse_failures
             serialized = [item.model_dump() for item in interviews]
+            self.last_crawl_report = {
+                **self.last_discovery_report,
+                "fetch_failures": fetch_failures,
+                "parse_failures": parse_failures,
+                "fetch_failed_urls": fetch_failed_urls,
+                "parse_rejected_urls": parse_rejected_urls,
+                "records_parsed": len(interviews),
+                "records_returned": len(interviews),
+                "cache_action": "pending",
+            }
 
             if failures == 0:
+                self.last_crawl_report["cache_action"] = "full_refresh_cached"
                 await cache_manager.set(
                     self.data_key,
                     serialized,
@@ -223,6 +274,7 @@ class PICTLiveClient:
                     f"{settings.cache_ttl_seconds} seconds."
                 )
             elif interviews and not had_valid_cached_dataset:
+                self.last_crawl_report["cache_action"] = "partial_initial_cached"
                 # Keep usable first-crawl data briefly. A complete cache remains
                 # protected because partial refreshes never enter this branch.
                 await cache_manager.set(
@@ -236,6 +288,13 @@ class PICTLiveClient:
                     f"{fetch_failures} fetch failures and {parse_failures} parse rejections."
                 )
             else:
+                self.last_crawl_report["cache_action"] = (
+                    "previous_cache_preserved"
+                    if had_valid_cached_dataset
+                    else "no_cache_available"
+                )
+                if had_valid_cached_dataset:
+                    self.last_crawl_report["records_returned"] = len(cached)
                 logger.warning(
                     f"Live crawl was partial: {failures}/{len(urls)} failures "
                     f"({fetch_failures} fetch, {parse_failures} parse); "
@@ -245,6 +304,7 @@ class PICTLiveClient:
                 if had_valid_cached_dataset:
                     return cached
 
+            self.last_crawl_report["records_returned"] = len(interviews)
             logger.info(
                 f"Loaded {len(interviews)} live PICT experiences "
                 f"from {len(urls)} discovered URLs."
