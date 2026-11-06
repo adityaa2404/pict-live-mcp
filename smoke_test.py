@@ -5,7 +5,7 @@ from pprint import pprint
 from fastmcp import Client
 
 from main import mcp
-from app.browser.manager import browser_manager
+from app.browser.crawl4ai_runtime import crawl4ai_runtime
 
 
 async def main():
@@ -76,7 +76,7 @@ async def main():
             print("\nSmoke test completed.")
 
     finally:
-        await browser_manager.close()
+        await crawl4ai_runtime.close()
 
 
 if __name__ == "__main__":
