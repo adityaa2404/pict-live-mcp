@@ -1,0 +1,224 @@
+from __future__ import annotations
+
+from copy import deepcopy
+from unittest.mock import AsyncMock
+
+import pytest
+
+from app.config.settings import settings
+from app.models.schemas import Interview
+from app.parser.extractor import ExtractorEngine
+from app.services.live_client import (
+    PARTIAL_CACHE_TTL_SECONDS,
+    PICTLiveClient,
+)
+from app.services.search import SearchEngine
+
+
+PHONEPE_CURRENT_LAYOUT_HTML = """
+<html>
+  <body>
+    <div>Single Experience</div>
+    <div>HL</div>
+    <div>Interview Experience Fresh</div>
+    <a href="/profile/public/harsh-lembhe">Harsh Lembhe</a>
+    <div>PhonePe</div>
+    <div>Intern</div>
+    <div>AIDS 2027</div>
+    <div>Saturday, September 5, 2026</div>
+    <div>18 reads</div>
+    <div>7 min read</div>
+    <h1>PhonePe Interview Experience</h1>
+    <h2>Online Assessment</h2>
+    <p>The assessment contained four programming questions.</p>
+    <ul>
+      <li>How would you optimize a dynamic programming solution?</li>
+    </ul>
+    <h2>Technical Interview Round 1</h2>
+    <p>The interviewer discussed graph algorithms and system design.</p>
+    <ul>
+      <li>Explain topological sorting and its complexity.</li>
+    </ul>
+  </body>
+</html>
+"""
+
+
+LEGACY_SIEMENS_HTML = """
+<html>
+  <body>
+    <h1>Interview Experience</h1>
+    <a href="/profile/public/test-candidate">Test Candidate</a>
+    <div>Siemens</div>
+    <div>Intern</div>
+    <div>CS 2027</div>
+    <div>Monday, May 4, 2026</div>
+    <h2>Technical Round</h2>
+    <p>The interview covered object oriented programming and databases.</p>
+    <ul><li>Explain inheritance in object oriented programming.</li></ul>
+  </body>
+</html>
+"""
+
+
+INVALID_EXPERIENCE_HTML = """
+<html>
+  <body>
+    <h1>Article without the required company metadata</h1>
+    <p>This page is not a parseable interview experience.</p>
+  </body>
+</html>
+"""
+
+
+class MemoryCache:
+    """Small async cache fake that records TTLs and preserves stored values."""
+
+    def __init__(self, initial=None):
+        self.values = deepcopy(initial or {})
+        self.set_calls = []
+        self.get_calls = []
+
+    async def get(self, key):
+        self.get_calls.append(key)
+        value = self.values.get(key)
+        return deepcopy(value)
+
+    async def set(self, key, value, ttl=None):
+        saved = deepcopy(value)
+        self.values[key] = saved
+        self.set_calls.append((key, saved, ttl))
+
+
+def build_client(monkeypatch, cache, pages):
+    client = PICTLiveClient()
+    urls = list(pages)
+
+    async def fetch(url):
+        value = pages[url]
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    monkeypatch.setattr("app.services.live_client.cache_manager", cache)
+    monkeypatch.setattr(client, "discover_urls", AsyncMock(return_value=urls))
+    monkeypatch.setattr(client, "_fetch", AsyncMock(side_effect=fetch))
+    monkeypatch.setattr(settings, "max_concurrent_tabs", 2)
+    return client
+
+
+def test_parser_accepts_current_pict_live_fresh_badge_layout():
+    parsed = ExtractorEngine.parse_interview_page(
+        PHONEPE_CURRENT_LAYOUT_HTML,
+        "https://www.pict.live/single/phonepe-current-layout",
+    )
+
+    assert parsed is not None
+    assert parsed.company == "PhonePe"
+    assert parsed.role == "Intern"
+    assert parsed.author == "Harsh Lembhe"
+    assert parsed.batch == "2027"
+    assert parsed.branch == "AIDS"
+    assert parsed.date == "Saturday, September 5, 2026"
+    assert parsed.reads == 18
+    assert "Explain topological sorting and its complexity." in parsed.questions
+
+
+@pytest.mark.asyncio
+async def test_current_layout_flows_through_crawler_and_company_search(monkeypatch):
+    url = "https://www.pict.live/single/phonepe-current-layout"
+    cache = MemoryCache()
+    client = build_client(monkeypatch, cache, {url: PHONEPE_CURRENT_LAYOUT_HTML})
+
+    interviews = await client.get_all_interviews()
+    matches = await client.find_interviews(company="PhonePe")
+    company_check = SearchEngine(interviews).check_company_experience("PhonePe")
+
+    assert len(interviews) == 1
+    assert len(matches) == 1
+    assert matches[0].company == "PhonePe"
+    assert company_check["exists"] is True
+    assert company_check["total_experiences"] == 1
+
+
+@pytest.mark.asyncio
+async def test_partial_initial_crawl_caches_successful_records_for_short_ttl(monkeypatch):
+    pages = {
+        "https://www.pict.live/single/phonepe": PHONEPE_CURRENT_LAYOUT_HTML,
+        "https://www.pict.live/single/siemens": LEGACY_SIEMENS_HTML,
+        "https://www.pict.live/single/invalid": INVALID_EXPERIENCE_HTML,
+    }
+    cache = MemoryCache()
+    client = build_client(monkeypatch, cache, pages)
+
+    interviews = await client.get_all_interviews()
+
+    assert {item.company for item in interviews} == {"PhonePe", "Siemens"}
+    assert len(cache.set_calls) == 1
+    key, records, ttl = cache.set_calls[0]
+    assert key == client.data_key
+    assert len(records) == 2
+    assert ttl == PARTIAL_CACHE_TTL_SECONDS == 180
+
+
+@pytest.mark.asyncio
+async def test_partial_refresh_never_overwrites_existing_valid_cache(monkeypatch):
+    old_record = Interview(
+        id="old-record",
+        source_url="https://www.pict.live/single/old",
+        company="Existing Company",
+        role="SDE",
+    ).model_dump()
+    pages = {
+        "https://www.pict.live/single/phonepe": PHONEPE_CURRENT_LAYOUT_HTML,
+        "https://www.pict.live/single/invalid": INVALID_EXPERIENCE_HTML,
+    }
+    cache = MemoryCache(initial={})
+    client = build_client(monkeypatch, cache, pages)
+    cache.values[client.data_key] = [old_record]
+
+    fresh = await client.get_all_interviews(force_refresh=True)
+
+    assert len(fresh) == 1
+    assert fresh[0].company == "PhonePe"
+    assert cache.values[client.data_key] == [old_record]
+    assert cache.set_calls == []
+
+
+@pytest.mark.asyncio
+async def test_successful_crawl_uses_normal_configured_ttl(monkeypatch):
+    pages = {
+        "https://www.pict.live/single/phonepe": PHONEPE_CURRENT_LAYOUT_HTML,
+        "https://www.pict.live/single/siemens": LEGACY_SIEMENS_HTML,
+    }
+    cache = MemoryCache()
+    client = build_client(monkeypatch, cache, pages)
+
+    interviews = await client.get_all_interviews()
+
+    assert len(interviews) == 2
+    assert len(cache.set_calls) == 1
+    key, records, ttl = cache.set_calls[0]
+    assert key == client.data_key
+    assert len(records) == 2
+    assert ttl == settings.cache_ttl_seconds
+
+
+@pytest.mark.asyncio
+async def test_repeated_calls_reuse_cached_partial_results_without_recrawling(monkeypatch):
+    pages = {
+        "https://www.pict.live/single/phonepe": PHONEPE_CURRENT_LAYOUT_HTML,
+        "https://www.pict.live/single/invalid": INVALID_EXPERIENCE_HTML,
+    }
+    cache = MemoryCache()
+    client = build_client(monkeypatch, cache, pages)
+
+    first = await client.get_all_interviews()
+    second = await client.get_all_interviews()
+
+    assert len(first) == len(second) == 1
+    assert second[0].company == "PhonePe"
+    assert client._fetch.await_count == 2
+    assert client.discover_urls.await_count == 1
+    assert len(cache.set_calls) == 1
+    assert cache.set_calls[0][2] == PARTIAL_CACHE_TTL_SECONDS
