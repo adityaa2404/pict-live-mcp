@@ -27,13 +27,30 @@ def register_tools(mcp: FastMCP) -> None:
         return await live_client.get_all_interviews()
 
     @mcp.tool()
-    async def refresh_live_data() -> Dict[str, Any]:
-        """Force a fresh crawl and report URL discovery, fetch, and parsing diagnostics."""
-        items = await live_client.get_all_interviews(force_refresh=True)
+    async def refresh_live_data(
+        max_pages: int = 1000,
+        run_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Run the checkpointed LangGraph PICT crawl and report extraction/coverage diagnostics."""
+        items = await live_client.agentic_refresh(max_pages=max_pages, run_id=run_id)
         return {
             "live": True,
             "experiences_loaded": len(items),
             "crawl_report": live_client.last_crawl_report,
+            "run_id": live_client.last_crawl_report.get("run_id"),
+        }
+
+    @mcp.tool()
+    async def pict_live_resume(run_id: str) -> Dict[str, Any]:
+        """Resume an interrupted checkpointed PICT Live crawl by its run_id."""
+        if not run_id.strip():
+            return {"error": "run_id is required."}
+        items = await live_client.resume_agentic_refresh(run_id.strip())
+        return {
+            "live": True,
+            "experiences_loaded": len(items),
+            "crawl_report": live_client.last_crawl_report,
+            "run_id": run_id.strip(),
         }
 
     @mcp.tool()
@@ -177,9 +194,24 @@ def register_tools(mcp: FastMCP) -> None:
 
 
     @mcp.tool()
-    async def placed27_refresh(force: bool = False, max_pages: int = 25) -> Dict[str, Any]:
-        """Crawl and index the public Placed-27 site using the bounded LangGraph workflow."""
-        return await placed27_client.refresh(force=force, max_pages=max_pages)
+    async def placed27_refresh(
+        force: bool = False,
+        max_pages: int = 25,
+        run_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Crawl and index Placed-27 with LangGraph, durable checkpoints and coverage metrics."""
+        return await placed27_client.refresh(
+            force=force,
+            max_pages=max_pages,
+            run_id=run_id,
+        )
+
+    @mcp.tool()
+    async def placed27_resume(run_id: str) -> Dict[str, Any]:
+        """Resume an interrupted checkpointed Placed-27 crawl by its run_id."""
+        if not run_id.strip():
+            return {"error": "run_id is required."}
+        return await placed27_client.resume(run_id.strip())
 
     @mcp.tool()
     async def placed27_status() -> Dict[str, Any]:
@@ -200,3 +232,19 @@ def register_tools(mcp: FastMCP) -> None:
     async def placed27_ask(question: str, limit: int = 4) -> Dict[str, Any]:
         """Answer from indexed Placed-27 pages using local Ollama only, with source URLs."""
         return await placed27_client.ask(question, limit=limit)
+
+
+    @mcp.tool()
+    async def placed27_inventory(refresh_first: bool = False) -> Dict[str, Any]:
+        """Inspect the indexed Placed-27 site structure: routes, page types, tables and JSON-LD types."""
+        return await placed27_client.inventory(refresh_first=refresh_first)
+
+    @mcp.tool()
+    async def placed27_list_pages(limit: int = 100, path_prefix: str = "") -> Dict[str, Any]:
+        """List indexed Placed-27 pages with title, route, headings and structured-data metadata."""
+        return await placed27_client.list_pages(limit=limit, path_prefix=path_prefix)
+
+    @mcp.tool()
+    async def placed27_list_tables(path_or_url: str) -> Dict[str, Any]:
+        """List HTML tables and their observed columns from a specific Placed-27 page."""
+        return await placed27_client.list_tables(path_or_url)
