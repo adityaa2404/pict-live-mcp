@@ -6,6 +6,7 @@ from fastmcp import FastMCP
 from app.models.schemas import Interview
 from app.services.compare import AnalyticsService
 from app.services.live_client import live_client
+from app.services.placed27_client import placed27_client
 from app.services.search import SearchEngine
 from app.services.summarizer import SummarizerService
 
@@ -173,3 +174,29 @@ def register_tools(mcp: FastMCP) -> None:
             return []
         target = next((x for x in await data() if x.id == interview_id.strip()), None)
         return target.questions if target else []
+
+
+    @mcp.tool()
+    async def placed27_refresh(force: bool = False, max_pages: int = 25) -> Dict[str, Any]:
+        """Crawl and index the public Placed-27 site using the bounded LangGraph workflow."""
+        return await placed27_client.refresh(force=force, max_pages=max_pages)
+
+    @mcp.tool()
+    async def placed27_status() -> Dict[str, Any]:
+        """Return the Placed-27 index status and local LLM configuration."""
+        return await placed27_client.status()
+
+    @mcp.tool()
+    async def placed27_search(query: str, limit: int = 5) -> Dict[str, Any]:
+        """Search indexed Placed-27 pages with BM25 and return source URLs and snippets."""
+        return await placed27_client.search(query, limit=limit)
+
+    @mcp.tool()
+    async def placed27_get_page(path_or_url: str) -> Dict[str, Any]:
+        """Fetch one Placed-27 page on the configured host and return its extracted content."""
+        return await placed27_client.get_page(path_or_url)
+
+    @mcp.tool()
+    async def placed27_ask(question: str, limit: int = 4) -> Dict[str, Any]:
+        """Answer from indexed Placed-27 pages using local Ollama only, with source URLs."""
+        return await placed27_client.ask(question, limit=limit)
