@@ -27,9 +27,13 @@ def register_tools(mcp: FastMCP) -> None:
 
     @mcp.tool()
     async def refresh_live_data() -> Dict[str, Any]:
-        """Force a fresh crawl of the public PICT Live experience index."""
+        """Force a fresh crawl and report URL discovery, fetch, and parsing diagnostics."""
         items = await live_client.get_all_interviews(force_refresh=True)
-        return {"live": True, "experiences_loaded": len(items)}
+        return {
+            "live": True,
+            "experiences_loaded": len(items),
+            "crawl_report": live_client.last_crawl_report,
+        }
 
     @mcp.tool()
     async def search_company(company: str) -> List[Dict[str, Any]]:
