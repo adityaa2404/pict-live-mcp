@@ -43,30 +43,71 @@ The server does not invent missing source values. If a value is not available
 on the source page, it remains absent or `null` in the returned data.
 
 ## Architecture
+~~~mermaid
+flowchart TD
+    subgraph Client["MCP Client"]
+        VSCode["VS Code Copilot Chat"]
+        Config[".mcp.json"]
+    end
+    subgraph Runtime["Python MCP Runtime"]
+        Stdio["stdio transport"]
+        FastMCP["FastMCP server"]
+        Tools["Registered MCP tools"]
+        LiveClient["PICTLiveClient"]
+        Search["SearchEngine"]
+        Analytics["AnalyticsService"]
+        Summary["SummarizerService"]
+        Models["Pydantic schemas"]
+    end
+    subgraph Crawl["Crawling and Parsing"]
+        Navigation["NavigationEngine"]
+        Browser["BrowserManager"]
+        Chromium["Playwright Chromium"]
+        Extractor["ExtractorEngine"]
+    end
+    subgraph Cache["Cache Layer"]
+        CacheManager["CacheManager"]
+        Redis[("Redis 7")]
+        Memory[("In-memory TTL cache")]
+    end
+    subgraph Source["Public Source"]
+        PictLive["pict.live"]
+    end
 
-```text
-MCP client
-    |
-    | stdio MCP messages
-    v
-FastMCP server (main.py)
-    |
-    +-- 16 registered MCP tools
-    |
-    +-- PICTLiveClient
-    |       |
-    |       +-- CacheManager -> Redis or in-memory TTL cache
-    |       |
-    |       +-- NavigationEngine
-    |               |
-    |               +-- BrowserManager -> Playwright Chromium
-    |                                       |
-    |                                       +-- pict.live public pages
-    |
-    +-- ExtractorEngine -> Pydantic Interview/Profile models
-    |
-    +-- SearchEngine, AnalyticsService, SummarizerService
-```
+    VSCode -->|"MCP messages"| Stdio
+    Config -->|"launches"| Stdio
+    Stdio -->|"starts"| FastMCP
+    FastMCP -->|"registers"| Tools
+    Tools -->|"delegates"| LiveClient
+    Tools -->|"searches"| Search
+    Tools -->|"calculates"| Analytics
+    Tools -->|"summarizes"| Summary
+    LiveClient -->|"returns models"| Models
+    LiveClient -->|"uses"| CacheManager
+    LiveClient -->|"fetches through"| Navigation
+    Navigation -->|"opens bounded pages"| Browser
+    Browser -->|"renders"| Chromium
+    Chromium -->|"HTTPS requests"| PictLive
+    Navigation -->|"passes HTML"| Extractor
+    Extractor -->|"validates"| Models
+    CacheManager -->|"preferred"| Redis
+    CacheManager -.->|"fallback"| Memory
+~~~
+
+
+### Technology Stack Summary
+
+| Layer | Technology | Version | Purpose |
+|---|---|---|---|
+| MCP runtime | Python | 3.12 container and CI target | Runs the server process |
+| MCP framework | FastMCP | 2.x | Registers tools and serves stdio MCP |
+| Browser automation | Playwright Chromium | 1.50 or newer | Renders public PICT pages |
+| HTML parsing | BeautifulSoup and lxml | 4.12 and 5.x or newer | Discovers URLs and extracts fields |
+| Data validation | Pydantic | 2.10 or newer | Validates interview and result models |
+| Search | rank-bm25 | 0.2 or newer | Ranks keyword searches |
+| Cache | Redis | 7 Alpine in Compose | Stores TTL JSON data |
+| Fallback cache | Python memory | Runtime local | Keeps data available if Redis is unavailable |
+| Configuration | pydantic-settings and dotenv | 2.7 and 1.0 or newer | Loads environment configuration |
 
 ### How data is fetched
 
