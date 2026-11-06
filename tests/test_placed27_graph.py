@@ -1,6 +1,6 @@
 import pytest
 
-from app.agent.placed27_graph import build_placed27_graph
+from app.agent.placed27_graph import _normalise_url, build_placed27_graph
 from app.config.settings import settings
 
 
@@ -69,3 +69,10 @@ async def test_graph_expands_same_host_frontier_without_calling_llm(monkeypatch)
     assert urls == {base, f"{base}/companies", f"{base}/statistics"}
     assert all("evil.example" not in url for url in urls)
     assert result["llm_status"] == "disabled"
+
+
+
+def test_url_normalization_keeps_content_query_and_drops_tracking_query():
+    assert _normalise_url(
+        "https://placed-27.pages.dev/companies?page=2&utm_source=email&fbclid=abc"
+    ) == "https://placed-27.pages.dev/companies?page=2"
