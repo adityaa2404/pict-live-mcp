@@ -42,12 +42,12 @@ def _is_html_candidate(url: str, base_url: str) -> bool:
 async def _crawl_page(url: str, base_url: str, force_refresh: bool) -> CrawledPage:
     path = urlparse(url).path.rstrip("/").lower()
     wait_for = "css:body" if path in {"", "/"} else None
-    html = await crawl4ai_runtime.fetch_html(
+    html, markdown = await crawl4ai_runtime.fetch_page(
         url,
         wait_for=wait_for,
         bypass_cache=force_refresh,
     )
-    return SiteExtractor.extract(url, html, base_url=base_url)
+    return SiteExtractor.extract(url, html, markdown=markdown, base_url=base_url)
 
 
 async def discover(state: SiteCrawlState) -> dict[str, Any]:
