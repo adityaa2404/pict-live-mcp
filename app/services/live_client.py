@@ -12,6 +12,7 @@ from app.cache.manager import cache_manager
 from app.config.settings import settings
 from app.models.schemas import Interview, Profile
 from app.parser.extractor import ExtractorEngine
+from app.services.search import SearchEngine
 from app.utils.logger import logger
 
 
@@ -131,6 +132,12 @@ class PICTLiveClient:
             urls = await self.discover_urls(force_refresh=force_refresh)
             if not urls:
                 logger.warning("No live PICT experience URLs were discovered.")
+                if cached is not None:
+                    logger.warning(
+                        f"Returning {len(cached)} previously cached experiences "
+                        "because discovery returned no URLs."
+                    )
+                    return cached
                 return []
 
             # A non-empty, validated dataset is worth preserving during a
@@ -161,8 +168,8 @@ class PICTLiveClient:
                     if item is None:
                         parse_failures += 1
                         logger.warning(
-                            f"Live parser rejected {url}: required experience "
-                            "title/company metadata was not found."
+                            f"Live parser returned no interview record for {url}; "
+                            "the page may lack the minimum title/company content."
                         )
                     return item
 
@@ -205,6 +212,8 @@ class PICTLiveClient:
                     f"{len(cached) if cached is not None else 0} previously "
                     "cached experiences preserved."
                 )
+                if had_valid_cached_dataset:
+                    return cached
 
             logger.info(
                 f"Loaded {len(interviews)} live PICT experiences "
@@ -222,8 +231,7 @@ class PICTLiveClient:
 
         interviews = await self.get_all_interviews()
         if company:
-            needle = company.strip().casefold()
-            interviews = [x for x in interviews if needle in x.company.casefold()]
+            interviews = SearchEngine(interviews).search_by_company(company)
         if role:
             needle = role.strip().casefold()
             interviews = [x for x in interviews if x.role and needle in x.role.casefold()]
