@@ -293,6 +293,7 @@ async def recover_failed_pages(state: SiteCrawlState) -> dict[str, Any]:
 
     return {
         "documents": documents,
+        "visited": sorted(visited),
         "failures": still_failed,
         "recovered_urls": list(dict.fromkeys(recovered)),
         "recovery_attempts": 1,
