@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
+import uuid
 from typing import List, Optional
 from urllib.parse import quote, urljoin, urlparse
 from xml.etree import ElementTree
@@ -207,6 +208,143 @@ class PICTLiveClient:
         if result:
             await cache_manager.set(self.urls_key, result)
         return result
+
+    async def agentic_refresh(
+        self,
+        max_pages: Optional[int] = None,
+        run_id: Optional[str] = None,
+        resume: bool = False,
+    ) -> List[Interview]:
+        """Run/resume the checkpointed LangGraph crawl for a full PICT refresh."""
+        from app.agent.checkpointing import checkpoint_config, open_sqlite_checkpointer
+        from app.agent.pict_live_graph import build_pict_live_graph
+
+        selected_run_id = run_id or uuid.uuid4().hex
+        if resume and not run_id:
+            raise ValueError("run_id is required when resuming a PICT Live crawl.")
+
+        page_limit = max(
+            1,
+            min(
+                max_pages if max_pages is not None else settings.pict_agent_max_pages,
+                settings.pict_agent_max_pages,
+            ),
+        )
+        batch_size = max(1, min(settings.crawl_batch_size, 50))
+        thread_id = f"pict-live:{selected_run_id}"
+        config = checkpoint_config(
+            thread_id,
+            recursion_limit=max(100, (page_limit // batch_size + 5) * 4),
+        )
+
+        async with self._crawl_lock:
+            async with open_sqlite_checkpointer(settings.langgraph_checkpoint_db) as saver:
+                graph = build_pict_live_graph(checkpointer=saver)
+                if resume:
+                    snapshot = await graph.aget_state(config)
+                    if not snapshot or not snapshot.values:
+                        raise ValueError(f"No checkpoint exists for PICT run_id={selected_run_id}.")
+                    if not snapshot.next:
+                        raise ValueError(f"PICT crawl {selected_run_id} is already complete.")
+                    state = await graph.ainvoke(None, config=config)
+                else:
+                    state = await graph.ainvoke(
+                        {
+                            "max_pages": page_limit,
+                            "urls": [],
+                            "cursor": 0,
+                            "records": [],
+                            "fetch_failed_urls": [],
+                            "fetch_failures": [],
+                            "parse_rejected_urls": [],
+                            "fallback_attempted_urls": [],
+                            "fallback_succeeded_urls": [],
+                            "fallback_failed_urls": [],
+                            "company_coverage": [],
+                            "coverage_retry_count": 0,
+                            "discovery_truncated": False,
+                            "coverage_report": {},
+                            "page_latencies_ms": [],
+                            "discovery_report": {},
+                        },
+                        config=config,
+                    )
+
+            records_by_url: dict[str, Interview] = {}
+            for raw in state.get("records", []):
+                try:
+                    item = Interview.model_validate(raw)
+                    records_by_url[item.source_url] = item
+                except Exception as exc:
+                    logger.warning(f"Agentic crawl returned an invalid record: {exc}")
+            interviews = list(records_by_url.values())
+
+            cached = self._validated_cached_interviews(
+                await cache_manager.get(self.data_key)
+            )
+            report = dict(state.get("coverage_report", {}))
+            fetch_failed_urls = state.get("fetch_failed_urls", [])
+            unresolved_parse = [
+                url for url in state.get("parse_rejected_urls", [])
+                if url not in set(state.get("fallback_succeeded_urls", []))
+            ]
+            partial = (
+                bool(fetch_failed_urls)
+                or bool(unresolved_parse)
+                or not report.get("complete", False)
+            )
+
+            if not partial:
+                await cache_manager.set(
+                    self.data_key,
+                    [item.model_dump() for item in interviews],
+                    ttl=settings.cache_ttl_seconds,
+                )
+                cache_action = "agentic_full_refresh_cached"
+                returned = interviews
+            elif interviews and cached is None:
+                await cache_manager.set(
+                    self.data_key,
+                    [item.model_dump() for item in interviews],
+                    ttl=PARTIAL_CACHE_TTL_SECONDS,
+                )
+                cache_action = "agentic_partial_initial_cached"
+                returned = interviews
+            elif cached is not None:
+                cache_action = "previous_cache_preserved"
+                returned = cached
+            else:
+                cache_action = "partial_without_cache"
+                returned = interviews
+
+            self.last_discovery_report = state.get("discovery_report", {})
+            self.last_crawl_report = {
+                **self.last_discovery_report,
+                **report,
+                "run_id": selected_run_id,
+                "agentic": True,
+                "fetch_failures": len(fetch_failed_urls),
+                "fetch_failed_urls": fetch_failed_urls,
+                "parse_failures": len(unresolved_parse),
+                "parse_rejected_urls": state.get("parse_rejected_urls", []),
+                "llm_fallback_attempted_urls": state.get("fallback_attempted_urls", []),
+                "llm_fallback_succeeded_urls": state.get("fallback_succeeded_urls", []),
+                "llm_fallback_failed_urls": state.get("fallback_failed_urls", []),
+                "records_parsed": len(interviews),
+                "records_returned": len(returned),
+                "cache_action": cache_action,
+                "resumed": resume,
+            }
+            logger.info(
+                "PICT Live agentic crawl {} completed with {} records and {} coverage gaps.",
+                selected_run_id,
+                len(interviews),
+                len(report.get("company_coverage_gaps", [])),
+            )
+            return returned
+
+    async def resume_agentic_refresh(self, run_id: str) -> List[Interview]:
+        return await self.agentic_refresh(run_id=run_id, resume=True)
 
     async def get_all_interviews(self, force_refresh: bool = False) -> List[Interview]:
         cached = self._validated_cached_interviews(
