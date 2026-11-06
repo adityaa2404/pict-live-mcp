@@ -323,8 +323,9 @@ class Placed27Client:
                     "table_index": index,
                     "columns": rows[0] if rows else [],
                     "row_count": max(0, len(rows) - 1),
-                    "rows": rows[:101],
+                    "rows": rows[1:101],
                     "truncated": len(rows) > 101,
+                    "headers": rows[0] if rows else [],
                 }
             )
         return {
