@@ -116,6 +116,10 @@ class SearchEngine:
             "questions": questions,
         }
 
+    def search_by_company(self, company: str) -> List[Interview]:
+        """Find a company using the same exact, partial, and fuzzy matching rules as checks."""
+        return self._company_matches(company)
+
     def check_company_experience(self, company: str) -> Dict[str, Any]:
         matches = self._company_matches(company)
         return {
