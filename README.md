@@ -182,7 +182,8 @@ The server exposes exactly 16 tools through
 ## Requirements
 
 - Python 3.12 or newer
-- Chromium installed through Playwright
+- Crawl4AI 0.9.5 or newer (Chromium setup via `crawl4ai-setup`)
+- Ollama is optional for crawling and required only for local-model QA
 - Redis 7 or newer is optional
 - An MCP-compatible client
 
@@ -250,8 +251,16 @@ See [`.env.example`](./.env.example):
 |---|---|---|
 | `PICT_LIVE_BASE_URL` | `https://www.pict.live` | Allowed source host and crawl base URL. |
 | `HEADLESS` | `true` | Run Chromium headlessly. |
-| `BROWSER_TIMEOUT_MS` | `30000` | Playwright navigation timeout. |
-| `MAX_CONCURRENT_TABS` | `5` | Maximum concurrent browser pages. |
+| `BROWSER_TIMEOUT_MS` | `30000` | Browser navigation timeout in milliseconds. |
+| `MAX_CONCURRENT_TABS` | `5` | Legacy PICT fetch limit; shared Crawl4AI also uses `CRAWL_CONCURRENCY`. |
+| `CRAWL_CONCURRENCY` | `2` | Shared browser fetch concurrency. |
+| `AGENT_MAX_PAGES` | `25` | Maximum pages per Placed-27 refresh. |
+| `SITE_CACHE_TTL_SECONDS` | `3600` | Placed-27 page index TTL. |
+| `PLACED27_BASE_URL` | `https://placed-27.pages.dev` | Additional public source. |
+| `LOCAL_LLM_ENABLED` | `true` | Enable optional local-only Ollama enrichment. |
+| `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Loopback Ollama endpoint. |
+| `OLLAMA_MODEL` | `qwen3.5:0.8b` | Local model name. |
+| `OLLAMA_NUM_CTX` | `4096` | Context window configured for the local model. |
 | `REDIS_HOST` | `localhost` | Redis hostname. |
 | `REDIS_PORT` | `6379` | Redis port. |
 | `REDIS_DB` | `0` | Redis database number. |
@@ -301,16 +310,16 @@ a LangGraph workflow.
 
 ### Placed-27 MCP tools
 
-The following tools target \`PLACED27_BASE_URL\` (default:
-\`https://placed-27.pages.dev\`):
+The following tools target `PLACED27_BASE_URL` (default:
+`https://placed-27.pages.dev`):
 
 | Tool | Purpose |
 |---|---|
-| \`placed27_refresh\` | Discover same-host pages, crawl a bounded number of pages, and build the local index. |
-| \`placed27_status\` | Show index size and local-model status. |
-| \`placed27_search\` | BM25 search over indexed pages with snippets and source URLs. |
-| \`placed27_get_page\` | Retrieve one same-host page with visible text, headings, tables, and JSON-LD. |
-| \`placed27_ask\` | Answer from retrieved page text using local Ollama and return source URLs. |
+| `placed27_refresh` | Discover same-host pages, crawl a bounded number of pages, and build the local index. |
+| `placed27_status` | Show index size and local-model status. |
+| `placed27_search` | BM25 search over indexed pages with snippets and source URLs. |
+| `placed27_get_page` | Retrieve one same-host page with visible text, headings, tables, and JSON-LD. |
+| `placed27_ask` | Answer from retrieved page text using local Ollama and return source URLs. |
 
 The Placed-27 connector intentionally indexes source-visible content first
 rather than assuming undocumented salary, company, student, or placement
@@ -321,22 +330,22 @@ Answers are grounded in indexed text; unavailable values must remain unknown.
 
 Install Ollama separately, then pull the small default model:
 
-\`\`\`powershell
+```powershell
 ollama pull qwen3.5:0.8b
-\`\`\`
+```
 
-Configure \`.env\`:
+Configure `.env`:
 
-\`\`\`dotenv
+```dotenv
 LOCAL_LLM_ENABLED=true
 OLLAMA_BASE_URL=http://127.0.0.1:11434
 OLLAMA_MODEL=qwen3.5:0.8b
 OLLAMA_NUM_CTX=4096
-\`\`\`
+```
 
 The provider adapter rejects non-loopback Ollama endpoints. There is no OpenAI,
 Hugging Face Inference, Gemini, or other hosted-model fallback. If Ollama is
-not running, crawling and deterministic search continue; \`placed27_ask\`
+not running, crawling and deterministic search continue; `placed27_ask`
 returns a clear local-model availability error.
 
 For an 8 GB RAM machine, the default is deliberately conservative:
@@ -366,8 +375,8 @@ second Playwright browser lifecycle.
 - Redis/memory cache avoids recrawling the Placed-27 index on every search.
 - Crawl4AI's cache is enabled for ordinary Placed-27 page requests and bypassed
   during explicit forced refreshes.
-- Crawl concurrency is capped by \`CRAWL_CONCURRENCY\` (default 2).
-- \`AGENT_MAX_PAGES\` caps a refresh (default 25; hard maximum 100).
+- Crawl concurrency is capped by `CRAWL_CONCURRENCY` (default 2).
+- `AGENT_MAX_PAGES` caps a refresh (default 25; hard maximum 100).
 - The local LLM is not used for every page. It only enriches one eligible page
   after deterministic extraction, and QA retrieves a small number of pages
   before calling the model.
