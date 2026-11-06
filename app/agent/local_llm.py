@@ -87,13 +87,18 @@ class LocalLLMService:
             "companies, salaries, dates, or outcomes. Return an empty facts list when "
             "the page does not explicitly support facts.\n\n"
             f"URL: {page.url}\nTITLE: {page.title}\n"
-            f"SOURCE TEXT:\n{page.text[:12000]}"
+            f"SOURCE TEXT:\n{page.retrieval_text()[:12000]}"
         )
         insight = await model.ainvoke(prompt)
-        source = self._normalise(page.text)
+        source = self._normalise(page.retrieval_text())
         grounded = [
             fact for fact in insight.facts
-            if fact.evidence and self._normalise(fact.evidence) in source
+            if (
+                fact.evidence
+                and fact.value
+                and self._normalise(fact.evidence) in source
+                and self._normalise(fact.value) in self._normalise(fact.evidence)
+            )
         ]
         return PageInsight(
             page_type=insight.page_type,
@@ -110,7 +115,7 @@ class LocalLLMService:
         for index, page in enumerate(pages, start=1):
             block = (
                 f"[SOURCE {index}]\nURL: {page.url}\nTITLE: {page.title}\n"
-                f"CONTENT:\n{page.text[: min(3500, remaining)]}\n"
+                f"CONTENT:\n{page.retrieval_text()[: min(3500, remaining)]}\n"
             )
             if remaining <= 0:
                 break
