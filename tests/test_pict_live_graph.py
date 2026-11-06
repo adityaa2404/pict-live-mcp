@@ -1,0 +1,204 @@
+from unittest.mock import AsyncMock
+
+import pytest
+from langgraph.checkpoint.memory import MemorySaver
+
+from app.agent.pict_live_graph import build_pict_live_graph
+from app.config.settings import settings
+from app.models.schemas import Interview
+
+
+PHONEPE_HTML = """
+<html><body>
+  <div>Single Experience</div>
+  <div>Interview Experience Fresh</div>
+  <a href="/profile/public/harsh-lembhe">Harsh Lembhe</a>
+  <div>PhonePe</div><div>Intern</div><div>AIDS 2027</div>
+  <div>Saturday, September 5, 2026</div><div>18 reads</div>
+  <h1>PhonePe Interview Experience</h1>
+  <h2>Online Assessment</h2>
+  <p>The assessment contained four programming questions.</p>
+  <ul><li>How would you optimize a dynamic programming solution?</li></ul>
+</body></html>
+"""
+
+
+@pytest.mark.asyncio
+async def test_pict_graph_runs_deterministic_extraction_and_reports_coverage(monkeypatch):
+    from app.services.live_client import live_client
+
+    url = "https://www.pict.live/single/phonepe-current"
+    monkeypatch.setattr(live_client, "discover_urls", AsyncMock(return_value=[url]))
+    monkeypatch.setattr(
+        live_client,
+        "_fetch",
+        AsyncMock(return_value=PHONEPE_HTML),
+    )
+    monkeypatch.setattr(
+        live_client,
+        "last_discovery_report",
+        {
+            "company_coverage": [
+                {
+                    "company": "PhonePe",
+                    "url": "https://www.pict.live/companies/phonepe",
+                    "expected_interviews": 1,
+                    "discovered_count": 1,
+                    "discovered_urls": [url],
+                    "coverage_gap": 0,
+                    "coverage_attempts": 1,
+                }
+            ]
+        },
+        raising=False,
+    )
+    monkeypatch.setattr(settings, "local_llm_enabled", False)
+
+    graph = build_pict_live_graph(checkpointer=MemorySaver())
+    result = await graph.ainvoke(
+        {
+            "max_pages": 10,
+            "urls": [],
+            "cursor": 0,
+            "records": [],
+            "fetch_failed_urls": [],
+            "fetch_failures": [],
+            "parse_rejected_urls": [],
+            "fallback_attempted_urls": [],
+            "fallback_succeeded_urls": [],
+            "fallback_failed_urls": [],
+            "company_coverage": [],
+            "coverage_retry_count": 0,
+            "discovery_truncated": False,
+            "coverage_report": {},
+            "page_latencies_ms": [],
+            "discovery_report": {},
+        },
+        config={"configurable": {"thread_id": "pict-graph-test"}},
+    )
+
+    assert len(result["records"]) == 1
+    assert result["records"][0]["company"] == "PhonePe"
+    assert result["coverage_report"]["complete"] is True
+    assert result["coverage_report"]["fetch_failures"] == 0
+
+
+@pytest.mark.asyncio
+async def test_pict_graph_rediscovery_follows_company_coverage_gap(monkeypatch):
+    from app.services.live_client import live_client
+
+    base = "https://www.pict.live"
+    first = f"{base}/single/phonepe-one"
+    second = f"{base}/single/phonepe-two"
+    company_url = f"{base}/companies/phonepe"
+
+    async def discover_urls(force_refresh=False):
+        live_client.last_discovery_report = {
+            "company_coverage": [
+                {
+                    "company": "PhonePe",
+                    "url": company_url,
+                    "expected_interviews": 2,
+                    "discovered_count": 1,
+                    "discovered_urls": [first],
+                    "coverage_gap": 1,
+                    "coverage_attempts": 1,
+                }
+            ]
+        }
+        return [first]
+
+    async def fetch(url):
+        if url == company_url:
+            return f'<html><a href="{second}">PhonePe experience</a></html>'
+        if url in {first, second}:
+            return PHONEPE_HTML
+        raise AssertionError(f"Unexpected URL fetched: {url}")
+
+    monkeypatch.setattr(live_client, "discover_urls", discover_urls)
+    monkeypatch.setattr(live_client, "_fetch", fetch)
+    monkeypatch.setattr(settings, "local_llm_enabled", False)
+    monkeypatch.setattr(settings, "coverage_retry_limit", 1)
+
+    graph = build_pict_live_graph(checkpointer=MemorySaver())
+    result = await graph.ainvoke(
+        {
+            "max_pages": 10,
+            "urls": [],
+            "cursor": 0,
+            "records": [],
+            "fetch_failed_urls": [],
+            "fetch_failures": [],
+            "parse_rejected_urls": [],
+            "fallback_attempted_urls": [],
+            "fallback_succeeded_urls": [],
+            "fallback_failed_urls": [],
+            "company_coverage": [],
+            "coverage_retry_count": 0,
+            "discovery_truncated": False,
+            "coverage_report": {},
+            "page_latencies_ms": [],
+            "discovery_report": {},
+        },
+        config={"configurable": {"thread_id": "pict-coverage-test"}},
+    )
+
+    source_urls = {item["source_url"] for item in result["records"]}
+    assert source_urls == {first, second}
+    assert result["coverage_retry_count"] == 1
+    assert result["coverage_report"]["complete"] is True
+
+
+@pytest.mark.asyncio
+async def test_pict_graph_uses_local_llm_only_for_deterministic_parse_rejection(monkeypatch):
+    from app.agent.local_llm import local_llm
+    from app.services.live_client import live_client
+
+    url = "https://www.pict.live/single/parser-rejected"
+    invalid_html = (
+        "<html><body><h1>Interview experience</h1>"
+        "<p>Company and candidate details are visible in this article.</p></body></html>"
+    )
+    recovered = Interview(
+        id="pict-recovered",
+        source_url=url,
+        company="Example Company",
+        role="SDE",
+    )
+    monkeypatch.setattr(live_client, "discover_urls", AsyncMock(return_value=[url]))
+    monkeypatch.setattr(live_client, "_fetch", AsyncMock(return_value=invalid_html))
+    monkeypatch.setattr(settings, "local_llm_enabled", True)
+    monkeypatch.setattr(local_llm, "is_available", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        local_llm,
+        "extract_interview_metadata",
+        AsyncMock(return_value=recovered),
+    )
+
+    graph = build_pict_live_graph(checkpointer=MemorySaver())
+    result = await graph.ainvoke(
+        {
+            "max_pages": 5,
+            "urls": [],
+            "cursor": 0,
+            "records": [],
+            "fetch_failed_urls": [],
+            "fetch_failures": [],
+            "parse_rejected_urls": [],
+            "fallback_attempted_urls": [],
+            "fallback_succeeded_urls": [],
+            "fallback_failed_urls": [],
+            "company_coverage": [],
+            "coverage_retry_count": 0,
+            "discovery_truncated": False,
+            "coverage_report": {},
+            "page_latencies_ms": [],
+            "discovery_report": {},
+        },
+        config={"configurable": {"thread_id": "pict-fallback-test"}},
+    )
+
+    assert result["records"][0]["company"] == "Example Company"
+    assert result["fallback_attempted_urls"] == [url]
+    assert result["fallback_succeeded_urls"] == [url]
+    local_llm.extract_interview_metadata.assert_awaited_once()
