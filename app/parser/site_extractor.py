@@ -22,6 +22,33 @@ class CrawledPage(BaseModel):
     summary: str = ""
     facts: List[Dict[str, str]] = Field(default_factory=list)
 
+    def retrieval_text(self) -> str:
+        table_text = [
+            " | ".join(cell for cell in row)
+            for table in self.tables
+            for row in table
+        ]
+        structured_text = [
+            json.dumps(item, ensure_ascii=False, sort_keys=True)
+            for item in self.json_ld
+        ]
+        fact_text = [
+            f"{item.get('label', '')}: {item.get('value', '')} "
+            f"(evidence: {item.get('evidence', '')})"
+            for item in self.facts
+        ]
+        return "\n".join(
+            part for part in [
+                self.title,
+                self.text,
+                self.markdown,
+                "\n".join(self.headings),
+                "\n".join(table_text),
+                "\n".join(structured_text),
+                "\n".join(fact_text),
+            ] if part
+        )
+
 
 class SiteExtractor:
     """Extracts source-visible content without assuming a site's business schema."""
