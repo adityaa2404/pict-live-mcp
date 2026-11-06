@@ -51,14 +51,14 @@ class Crawl4AIRuntime:
             await crawler.start()
             self._crawler = crawler
 
-    async def fetch_html(
+    async def fetch_page(
         self,
         url: str,
         *,
         wait_for: Optional[str] = None,
         bypass_cache: bool = True,
         scan_full_page: bool = False,
-    ) -> str:
+    ) -> tuple[str, str]:
         await self.start()
         if self._crawler is None:
             raise RuntimeError("Crawl4AI failed to initialize.")
@@ -91,6 +91,32 @@ class Crawl4AIRuntime:
         html = getattr(result, "html", None) or getattr(result, "cleaned_html", None)
         if not html:
             raise RuntimeError(f"Crawl4AI returned no HTML for {url}.")
+
+        markdown_result = getattr(result, "markdown", "")
+        if isinstance(markdown_result, str):
+            markdown = markdown_result
+        else:
+            markdown = (
+                getattr(markdown_result, "raw_markdown", None)
+                or getattr(markdown_result, "fit_markdown", None)
+                or ""
+            )
+        return html, markdown
+
+    async def fetch_html(
+        self,
+        url: str,
+        *,
+        wait_for: Optional[str] = None,
+        bypass_cache: bool = True,
+        scan_full_page: bool = False,
+    ) -> str:
+        html, _ = await self.fetch_page(
+            url,
+            wait_for=wait_for,
+            bypass_cache=bypass_cache,
+            scan_full_page=scan_full_page,
+        )
         return html
 
     async def close(self) -> None:
