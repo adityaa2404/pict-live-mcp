@@ -28,8 +28,10 @@ class PICTLiveClient:
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
             raise ValueError("PICT_LIVE_BASE_URL must be a valid http(s) URL.")
         self._scope = hashlib.sha1(self.base_url.casefold().encode("utf-8")).hexdigest()[:12]
-        self.urls_key = f"pict-live:experience-urls:v2:{self._scope}"
-        self.data_key = f"pict-live:experiences:v4:{self._scope}"
+        # Bump both keys when discovery/extraction coverage changes so old,
+        # incomplete URL lists and interview indexes cannot mask the new crawl.
+        self.urls_key = f"pict-live:experience-urls:v3:{self._scope}"
+        self.data_key = f"pict-live:experiences:v5:{self._scope}"
         self.profile_key_prefix = f"pict-live:profile:v2:{self._scope}:"
         self._crawl_lock = asyncio.Lock()
 
@@ -102,12 +104,40 @@ class PICTLiveClient:
             f"{self.base_url}/feed",
             f"{self.base_url}/companies",
         ]
+        company_urls: set[str] = set()
         for seed in seeds:
             try:
                 html = await self._fetch(seed)
                 urls.update(ExtractorEngine.discover_experience_urls(html, self.base_url))
+                if seed.endswith("/companies"):
+                    company_urls.update(
+                        ExtractorEngine.discover_company_urls(html, self.base_url)
+                    )
             except Exception as exc:
                 logger.warning(f"Discovery failed for {seed}: {exc}")
+
+        # The directory's company cards lead to pages that list the individual
+        # interviews. Sitemap/feed discovery alone can omit older or filtered
+        # records, so follow every company card that explicitly reports interviews.
+        semaphore = asyncio.Semaphore(max(1, settings.max_concurrent_tabs))
+
+        async def load_company_page(company_url: str) -> set[str]:
+            async with semaphore:
+                try:
+                    html = await self._fetch(company_url)
+                    return set(
+                        ExtractorEngine.discover_experience_urls(html, self.base_url)
+                    )
+                except Exception as exc:
+                    logger.warning(f"Company-page discovery failed for {company_url}: {exc}")
+                    return set()
+
+        if company_urls:
+            company_results = await asyncio.gather(
+                *(load_company_page(url) for url in sorted(company_urls))
+            )
+            for discovered in company_results:
+                urls.update(discovered)
 
         result = sorted(urls)
         if result:
