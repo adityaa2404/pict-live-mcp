@@ -257,7 +257,8 @@ See [`.env.example`](./.env.example):
 | `AGENT_MAX_PAGES` | `25` | Maximum pages per Placed-27 refresh. |
 | `SITE_CACHE_TTL_SECONDS` | `3600` | Placed-27 page index TTL. |
 | `PLACED27_BASE_URL` | `https://placed-27.pages.dev` | Additional public source. |
-| `LOCAL_LLM_ENABLED` | `true` | Enable optional local-only Ollama enrichment. |
+| `LOCAL_LLM_ENABLED` | `true` | Enable local-only Ollama question answering. |
+| `LOCAL_LLM_ENRICHMENT_ENABLED` | `false` | Opt in to one local-model enrichment call per crawl. |
 | `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Loopback Ollama endpoint. |
 | `OLLAMA_MODEL` | `qwen3.5:0.8b` | Local model name. |
 | `OLLAMA_NUM_CTX` | `4096` | Context window configured for the local model. |
@@ -338,6 +339,7 @@ Configure `.env`:
 
 ```dotenv
 LOCAL_LLM_ENABLED=true
+LOCAL_LLM_ENRICHMENT_ENABLED=false
 OLLAMA_BASE_URL=http://127.0.0.1:11434
 OLLAMA_MODEL=qwen3.5:0.8b
 OLLAMA_NUM_CTX=4096
@@ -346,7 +348,9 @@ OLLAMA_NUM_CTX=4096
 The provider adapter rejects non-loopback Ollama endpoints. There is no OpenAI,
 Hugging Face Inference, Gemini, or other hosted-model fallback. If Ollama is
 not running, crawling and deterministic search continue; `placed27_ask`
-returns a clear local-model availability error.
+returns a clear local-model availability error. Per-crawl LLM enrichment is
+disabled by default; turn on `LOCAL_LLM_ENRICHMENT_ENABLED` only when you want
+the model to classify and extract evidence from one eligible page per refresh.
 
 For an 8 GB RAM machine, the default is deliberately conservative:
 one shared Chromium process, two concurrent page fetches, a 25-page crawl
@@ -377,8 +381,8 @@ second Playwright browser lifecycle.
   during explicit forced refreshes.
 - Crawl concurrency is capped by `CRAWL_CONCURRENCY` (default 2).
 - `AGENT_MAX_PAGES` caps a refresh (default 25; hard maximum 100).
-- The local LLM is not used for every page. It only enriches one eligible page
-  after deterministic extraction, and QA retrieves a small number of pages
-  before calling the model.
+- Routine crawl refreshes do not call the model by default. Optional enrichment
+  is limited to one page when explicitly enabled; QA retrieves a small number
+  of relevant pages before making one local model call.
 - PICT's existing interview TTL cache and source URL discovery cache remain in
   place.
