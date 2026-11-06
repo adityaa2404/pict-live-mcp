@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
+import uuid
 from typing import Any, Dict, List
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse
 
@@ -58,9 +59,17 @@ class Placed27Client:
                 continue
         return pages
 
-    async def refresh(self, force: bool = False, max_pages: int = 25) -> Dict[str, Any]:
+    async def refresh(
+        self,
+        force: bool = False,
+        max_pages: int = 25,
+        run_id: str | None = None,
+        resume: bool = False,
+    ) -> Dict[str, Any]:
+        from app.agent.checkpointing import checkpoint_config, open_sqlite_checkpointer
+
         cached = await self._cached_pages()
-        if cached and not force:
+        if cached and not force and not run_id and not resume:
             return {
                 "source_url": self.base_url,
                 "pages_indexed": len(cached),
@@ -69,68 +78,87 @@ class Placed27Client:
                 "llm_status": self.last_report.get("llm_status", "cached"),
             }
 
+        if resume and not run_id:
+            raise ValueError("run_id is required when resuming a Placed-27 crawl.")
+
+        selected_run_id = run_id or uuid.uuid4().hex
+        thread_id = f"placed27:{selected_run_id}"
+
         async with self._refresh_lock:
             cached = await self._cached_pages()
-            if cached and not force:
-                return {
-                    "source_url": self.base_url,
-                    "pages_indexed": len(cached),
-                    "cache_hit": True,
-                    "failed_urls": [],
-                    "llm_status": self.last_report.get("llm_status", "cached"),
-                }
-
-            graph = build_placed27_graph()
+            graph = None
             page_limit = max(1, min(max_pages, settings.agent_max_pages))
-            state = await graph.ainvoke(
-                {
-                    "start_url": self.base_url,
-                    "max_pages": page_limit,
-                    "force_refresh": force,
-                    "frontier": [],
-                    "visited": [],
-                    "documents": [],
-                    "failures": [],
-                    "llm_candidate_urls": [],
-                    "llm_enriched_pages": [],
-                    "llm_status": "not_requested",
-                },
-                config={
-                    # Each crawl batch takes a crawl + frontier-expansion step.
-                    # Raise LangGraph's default recursion guard for larger bounded crawls.
-                    "recursion_limit": max(25, page_limit * 2 + 10),
-                },
-            )
+            recursion_limit = max(25, page_limit * 2 + 10)
+            config = checkpoint_config(thread_id, recursion_limit=recursion_limit)
+
+            async with open_sqlite_checkpointer(settings.langgraph_checkpoint_db) as saver:
+                graph = build_placed27_graph(checkpointer=saver)
+                if resume:
+                    snapshot = await graph.aget_state(config)
+                    if not snapshot or not snapshot.values:
+                        raise ValueError(f"No checkpoint exists for Placed-27 run_id={selected_run_id}.")
+                    if not snapshot.next:
+                        raise ValueError(f"Placed-27 crawl {selected_run_id} is already complete.")
+                    state = await graph.ainvoke(None, config=config)
+                else:
+                    state = await graph.ainvoke(
+                        {
+                            "start_url": self.base_url,
+                            "max_pages": page_limit,
+                            "force_refresh": force,
+                            "frontier": [],
+                            "visited": [],
+                            "documents": [],
+                            "failures": [],
+                            "llm_candidate_urls": [],
+                            "llm_enriched_pages": [],
+                            "llm_status": "not_requested",
+                            "recovered_urls": [],
+                            "recovery_attempts": 0,
+                            "coverage_report": {},
+                            "frontier_truncated": False,
+                        },
+                        config=config,
+                    )
+
             pages = [
                 CrawledPage.model_validate(item)
                 for item in state.get("documents", [])
             ]
             failures = state.get("failures", [])
+            coverage = state.get("coverage_report", {})
+            complete = bool(coverage.get("complete", False))
             cache_action = "no_pages_returned"
 
-            if pages and failures and cached:
-                # A partial refresh must not discard previously indexed pages that
-                # failed in the current run. Fresh pages replace older versions by URL.
+            if pages and (failures or not complete) and cached:
+                # Keep pages fetched in this run while retaining older pages that
+                # could not be fetched before interruption, timeout, or budget exhaustion.
                 merged = {page.url: page for page in cached}
                 merged.update({page.url: page for page in pages})
                 pages = list(merged.values())
                 cache_action = "merged_partial_refresh"
-            elif pages and failures:
+            elif pages and (failures or not complete):
                 cache_action = "cached_partial_initial_index"
             elif pages:
                 cache_action = "cached_complete_refresh"
 
             if pages:
+                ttl = (
+                    settings.site_cache_ttl_seconds
+                    if complete and not failures
+                    else min(settings.site_cache_ttl_seconds, 300)
+                )
                 await cache_manager.set(
                     self.cache_key,
                     [page.model_dump() for page in pages],
-                    ttl=settings.site_cache_ttl_seconds,
+                    ttl=ttl,
                 )
             elif cached:
                 pages = cached
                 cache_action = "preserved_previous_index"
 
             self.last_report = {
+                "run_id": selected_run_id,
                 "source_url": self.base_url,
                 "pages_indexed": len(pages),
                 "pages_visited": len(state.get("visited", [])),
@@ -138,8 +166,16 @@ class Placed27Client:
                 "cache_action": cache_action,
                 "llm_status": state.get("llm_status", "not_requested"),
                 "llm_enriched_pages": state.get("llm_enriched_pages", []),
+                "recovered_urls": state.get("recovered_urls", []),
+                "recovery_attempts": state.get("recovery_attempts", 0),
+                "coverage_report": coverage,
+                "resumed": resume,
+                "complete": complete,
             }
             return self.last_report
+
+    async def resume(self, run_id: str) -> Dict[str, Any]:
+        return await self.refresh(force=True, run_id=run_id, resume=True)
 
     async def status(self) -> Dict[str, Any]:
         pages = await self._cached_pages()
