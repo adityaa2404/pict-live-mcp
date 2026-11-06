@@ -58,7 +58,7 @@ async def test_refresh_caches_graph_output(monkeypatch):
     monkeypatch.setattr("app.services.placed27_client.cache_manager", cache)
 
     class FakeGraph:
-        async def ainvoke(self, state):
+        async def ainvoke(self, state, config=None):
             return {
                 "visited": [state["start_url"]],
                 "documents": [
