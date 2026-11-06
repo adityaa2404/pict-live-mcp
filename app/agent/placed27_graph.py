@@ -7,6 +7,7 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlparse
 from xml.etree import ElementTree
 
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import RetryPolicy
 
 from app.agent.local_llm import local_llm
 from app.agent.state import SiteCrawlState
@@ -81,14 +82,17 @@ async def discover(state: SiteCrawlState) -> dict[str, Any]:
 
     frontier = []
     seen = {_normalise_url(start_url)}
+    frontier_limit = min(max_pages * 20, 2000)
+    frontier_truncated = False
     for candidate in candidates:
         clean = _normalise_url(urljoin(start_url + "/", candidate))
         if clean in seen or not _is_html_candidate(clean, start_url):
             continue
         seen.add(clean)
+        if len(frontier) >= frontier_limit:
+            frontier_truncated = True
+            continue
         frontier.append(clean)
-        if len(frontier) + 1 >= max_pages:
-            break
 
     return {
         "max_pages": max_pages,
@@ -100,6 +104,10 @@ async def discover(state: SiteCrawlState) -> dict[str, Any]:
         "llm_candidate_urls": [],
         "llm_enriched_pages": [],
         "llm_status": "not_requested",
+        "recovered_urls": [],
+        "recovery_attempts": 0,
+        "coverage_report": {},
+        "frontier_truncated": frontier_truncated,
     }
 
 
@@ -159,14 +167,25 @@ async def expand_frontier(state: SiteCrawlState) -> dict[str, Any]:
             seen.add(clean)
             discovered.append(clean)
 
-    slots = max(0, state["max_pages"] - len(state.get("visited", [])))
-    return {"frontier": [*state.get("frontier", []), *discovered[:slots]]}
+    frontier_limit = min(state["max_pages"] * 20, 2000)
+    existing = list(state.get("frontier", []))
+    combined = [*existing, *discovered]
+    truncated = len(combined) > frontier_limit
+    return {
+        "frontier": combined[:frontier_limit],
+        "frontier_truncated": bool(state.get("frontier_truncated", False) or truncated),
+    }
 
 
 def route_after_expand(state: SiteCrawlState) -> str:
-    if state.get("frontier") and len(state.get("visited", [])) < state["max_pages"]:
+    visited = {_normalise_url(item) for item in state.get("visited", [])}
+    pending = [
+        url for url in state.get("frontier", [])
+        if _normalise_url(url) not in visited
+    ]
+    if pending and len(state.get("visited", [])) < state["max_pages"]:
         return "crawl"
-    return "assess"
+    return "recover"
 
 
 async def assess(state: SiteCrawlState) -> dict[str, Any]:
@@ -233,13 +252,99 @@ async def enrich_with_local_llm(state: SiteCrawlState) -> dict[str, Any]:
         }
 
 
-def build_placed27_graph():
+async def recover_failed_pages(state: SiteCrawlState) -> dict[str, Any]:
+    """Retry each failed URL once after the primary frontier is exhausted."""
+    if state.get("recovery_attempts", 0) >= 1:
+        return {}
+
+    base_url = state["start_url"].rstrip("/")
+    failures = list(state.get("failures", []))
+    if not failures:
+        return {"recovery_attempts": 1}
+
+    visited = {_normalise_url(item) for item in state.get("visited", [])}
+    documents = list(state.get("documents", []))
+    recovered = list(state.get("recovered_urls", []))
+    still_failed = []
+    semaphore = asyncio.Semaphore(1)
+
+    async def retry_one(failure: dict[str, str]):
+        url = failure.get("url", "")
+        async with semaphore:
+            try:
+                page = await _crawl_page(url, base_url, True)
+                return page, None
+            except Exception as exc:
+                return None, {"url": url, "error": str(exc)[:500]}
+
+    results = await asyncio.gather(*(retry_one(item) for item in failures))
+    for failure, (page, error) in zip(failures, results):
+        url = failure.get("url", "")
+        if page is not None:
+            documents = [
+                item for item in documents
+                if _normalise_url(item.get("url", "")) != _normalise_url(url)
+            ]
+            documents.append(page.model_dump())
+            recovered.append(url)
+            visited.add(_normalise_url(url))
+        elif error is not None:
+            still_failed.append(error)
+
+    return {
+        "documents": documents,
+        "failures": still_failed,
+        "recovered_urls": list(dict.fromkeys(recovered)),
+        "recovery_attempts": 1,
+    }
+
+
+async def assess_coverage(state: SiteCrawlState) -> dict[str, Any]:
+    visited = {_normalise_url(item) for item in state.get("visited", [])}
+    pending = [
+        url for url in state.get("frontier", [])
+        if _normalise_url(url) not in visited
+    ]
+    documents = state.get("documents", [])
+    failures = state.get("failures", [])
+    discovered_count = len(visited) + len(pending)
+    report = {
+        "pages_discovered": discovered_count,
+        "pages_visited": len(visited),
+        "pages_indexed": len(documents),
+        "pending_pages": len(pending),
+        "failed_pages_remaining": len(failures),
+        "pages_recovered": len(state.get("recovered_urls", [])),
+        "recovery_attempts": state.get("recovery_attempts", 0),
+        "page_budget": state.get("max_pages", 0),
+        "page_budget_exhausted": bool(pending) and len(visited) >= state.get("max_pages", 0),
+        "frontier_truncated": bool(state.get("frontier_truncated", False)),
+        "coverage_ratio": round(len(visited) / discovered_count, 4) if discovered_count else 1.0,
+    }
+    report["complete"] = (
+        not pending
+        and not failures
+        and not report["frontier_truncated"]
+    )
+    return {"coverage_report": report}
+
+
+def build_placed27_graph(checkpointer=None):
     graph = StateGraph(SiteCrawlState)
-    graph.add_node("discover", discover)
+    retry = RetryPolicy(
+        max_attempts=2,
+        initial_interval=0.4,
+        backoff_factor=2.0,
+        max_interval=2.0,
+        jitter=False,
+    )
+    graph.add_node("discover", discover, retry_policy=retry)
     graph.add_node("crawl", crawl_batch)
     graph.add_node("expand", expand_frontier)
+    graph.add_node("recover", recover_failed_pages, retry_policy=retry)
     graph.add_node("assess", assess)
     graph.add_node("local_llm_enrich", enrich_with_local_llm)
+    graph.add_node("coverage", assess_coverage)
 
     graph.add_edge(START, "discover")
     graph.add_edge("discover", "crawl")
@@ -247,12 +352,14 @@ def build_placed27_graph():
     graph.add_conditional_edges(
         "expand",
         route_after_expand,
-        {"crawl": "crawl", "assess": "assess"},
+        {"crawl": "crawl", "recover": "recover"},
     )
+    graph.add_edge("recover", "assess")
     graph.add_conditional_edges(
         "assess",
         route_after_assess,
-        {"enrich": "local_llm_enrich", "finish": END},
+        {"enrich": "local_llm_enrich", "finish": "coverage"},
     )
-    graph.add_edge("local_llm_enrich", END)
-    return graph.compile()
+    graph.add_edge("local_llm_enrich", "coverage")
+    graph.add_edge("coverage", END)
+    return graph.compile(checkpointer=checkpointer)
