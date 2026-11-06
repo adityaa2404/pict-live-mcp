@@ -14,6 +14,21 @@ class Settings(BaseSettings):
     headless: bool = Field(default=True, alias="HEADLESS")
     browser_timeout_ms: int = Field(default=30000, alias="BROWSER_TIMEOUT_MS")
     max_concurrent_tabs: int = Field(default=5, alias="MAX_CONCURRENT_TABS")
+    crawl_concurrency: int = Field(default=2, alias="CRAWL_CONCURRENCY")
+    agent_max_pages: int = Field(default=25, alias="AGENT_MAX_PAGES")
+    site_cache_ttl_seconds: int = Field(default=3600, alias="SITE_CACHE_TTL_SECONDS")
+
+    placed27_base_url: str = Field(
+        default="https://placed-27.pages.dev",
+        alias="PLACED27_BASE_URL",
+    )
+    local_llm_enabled: bool = Field(default=True, alias="LOCAL_LLM_ENABLED")
+    ollama_base_url: str = Field(
+        default="http://127.0.0.1:11434",
+        alias="OLLAMA_BASE_URL",
+    )
+    ollama_model: str = Field(default="qwen3.5:0.8b", alias="OLLAMA_MODEL")
+    ollama_num_ctx: int = Field(default=4096, alias="OLLAMA_NUM_CTX")
 
     redis_host: str = Field(default="localhost", alias="REDIS_HOST")
     redis_port: int = Field(default=6379, alias="REDIS_PORT")
