@@ -178,10 +178,14 @@ async def assess(state: SiteCrawlState) -> dict[str, Any]:
             candidates.append(page.url)
     candidates = candidates[:1]
 
-    if not candidates or not settings.local_llm_enabled:
+    if not candidates or not settings.local_llm_enrichment_enabled:
         return {
             "llm_candidate_urls": [],
-            "llm_status": "disabled" if not settings.local_llm_enabled else "not_needed",
+            "llm_status": (
+                "disabled"
+                if not settings.local_llm_enrichment_enabled
+                else "not_needed"
+            ),
         }
     if not await local_llm.is_available():
         return {
