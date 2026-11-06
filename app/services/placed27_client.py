@@ -214,7 +214,7 @@ class Placed27Client:
         results = []
         for index, score, overlap in ranked[: max(1, min(limit, 20))]:
             page = pages[index]
-            excerpt_source = page.summary or page.text
+            excerpt_source = page.summary or page.retrieval_text()
             query_terms = self._tokens(query)
             excerpt = excerpt_source[:700]
             for term in query_terms:
@@ -247,8 +247,12 @@ class Placed27Client:
             }
 
         all_pages = await self._cached_pages()
-        selected_urls = {item["url"] for item in results["pages"]}
-        selected = [page for page in all_pages if page.url in selected_urls]
+        pages_by_url = {page.url: page for page in all_pages}
+        selected = [
+            pages_by_url[item["url"]]
+            for item in results["pages"]
+            if item["url"] in pages_by_url
+        ]
         if not settings.local_llm_enabled:
             raise RuntimeError(
                 "Local Ollama Q&A is disabled. Set LOCAL_LLM_ENABLED=true to enable it."
