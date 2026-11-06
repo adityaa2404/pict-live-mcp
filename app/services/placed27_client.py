@@ -73,10 +73,11 @@ class Placed27Client:
                 }
 
             graph = build_placed27_graph()
+            page_limit = max(1, min(max_pages, settings.agent_max_pages))
             state = await graph.ainvoke(
                 {
                     "start_url": self.base_url,
-                    "max_pages": max(1, min(max_pages, settings.agent_max_pages)),
+                    "max_pages": page_limit,
                     "force_refresh": force,
                     "frontier": [],
                     "visited": [],
@@ -85,7 +86,12 @@ class Placed27Client:
                     "llm_candidate_urls": [],
                     "llm_enriched_pages": [],
                     "llm_status": "not_requested",
-                }
+                },
+                config={
+                    # Each crawl batch takes a crawl + frontier-expansion step.
+                    # Raise LangGraph's default recursion guard for larger bounded crawls.
+                    "recursion_limit": max(25, page_limit * 2 + 10),
+                },
             )
             pages = [
                 CrawledPage.model_validate(item)
