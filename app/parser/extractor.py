@@ -90,7 +90,7 @@ class ExtractorEngine:
             (
                 i
                 for i, line in enumerate(lines)
-                if re.match(r"^interview\\s+experience\\b", line, re.I)
+                if re.match(r"^interview\s+experience\b", line, re.I)
             ),
             None,
         )
