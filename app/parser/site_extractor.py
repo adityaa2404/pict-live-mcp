@@ -107,7 +107,7 @@ class SiteExtractor:
             url=url,
             title=title,
             text=text,
-            markdown=markdown or "",
+            markdown=markdown or text,
             headings=headings,
             links=links,
             tables=tables,
