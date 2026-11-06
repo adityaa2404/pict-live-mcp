@@ -7,3 +7,4 @@ venv/
 .mypy_cache/
 session.json
 .DS_Store
+.github/modernize/

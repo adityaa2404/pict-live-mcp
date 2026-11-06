@@ -90,6 +90,31 @@ class MemoryCache:
         self.set_calls.append((key, saved, ttl))
 
 
+def test_company_directory_discovers_only_same_host_companies_with_interviews():
+    directory = """
+    <html><body>
+      <a href="/companies/phonepe">
+        <h2>PhonePe</h2><span>7 Interviews</span><span>View Details</span>
+      </a>
+      <a href="/companies/no-interviews">
+        <h2>No Interviews Ltd</h2><span>0 Interviews</span>
+      </a>
+      <a href="https://evil.example/companies/phonepe">
+        <h2>External</h2><span>9 Interviews</span>
+      </a>
+      <a href="/companies/phonepe?tab=interviews#top">
+        <h2>Duplicate PhonePe card</h2><span>7 Interviews</span>
+      </a>
+    </body></html>
+    """
+
+    urls = ExtractorEngine.discover_company_urls(
+        directory, "https://www.pict.live"
+    )
+
+    assert urls == ["https://www.pict.live/companies/phonepe"]
+
+
 def build_client(monkeypatch, cache, pages):
     client = PICTLiveClient()
     urls = list(pages)
@@ -103,6 +128,15 @@ def build_client(monkeypatch, cache, pages):
     monkeypatch.setattr("app.services.live_client.cache_manager", cache)
     monkeypatch.setattr(client, "discover_urls", AsyncMock(return_value=urls))
     monkeypatch.setattr(client, "_fetch", AsyncMock(side_effect=fetch))
+    client.last_discovery_report = {
+        "sitemap_experience_urls": 0,
+        "listing_experience_urls": len(urls),
+        "company_pages_discovered": 0,
+        "company_page_experience_urls": 0,
+        "company_page_fetch_failures": [],
+        "total_experience_urls": len(urls),
+        "urls_discovered": len(urls),
+    }
     monkeypatch.setattr(settings, "max_concurrent_tabs", 2)
     return client
 
@@ -122,6 +156,58 @@ def test_parser_accepts_current_pict_live_fresh_badge_layout():
     assert parsed.date == "Saturday, September 5, 2026"
     assert parsed.reads == 18
     assert "Explain topological sorting and its complexity." in parsed.questions
+
+
+@pytest.mark.asyncio
+async def test_discovery_follows_company_page_to_find_phonepe_not_in_sitemap(monkeypatch):
+    base = "https://www.pict.live"
+    company_url = f"{base}/companies/phonepe"
+    experience_url = f"{base}/single/harsh-lembhes-experience-at-phonepe-intern-2027-qW7F7p"
+    sitemap = """<?xml version="1.0" encoding="UTF-8"?>
+    <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>"""
+    company_directory = f"""
+    <html><body>
+      <a href="{company_url}">
+        <h2>PhonePe</h2><span>7 Interviews</span><span>View Details</span>
+      </a>
+      <a href="{base}/companies/no-interviews">
+        <h2>Other Company</h2><span>0 Interviews</span>
+      </a>
+    </body></html>
+    """
+    company_detail = f'<html><body><a href="{experience_url}">PhonePe Intern</a></body></html>'
+    responses = {
+        f"{base}/sitemap.xml": sitemap,
+        f"{base}/": "<html><body>Home</body></html>",
+        f"{base}/feed": "<html><body>Feed</body></html>",
+        f"{base}/companies": company_directory,
+        company_url: company_detail,
+    }
+
+    async def fetch(url):
+        if url == experience_url:
+            return PHONEPE_CURRENT_LAYOUT_HTML
+        if url not in responses:
+            raise AssertionError(f"Unexpected URL requested by crawler: {url}")
+        return responses[url]
+
+    cache = MemoryCache()
+    client = PICTLiveClient()
+    monkeypatch.setattr("app.services.live_client.cache_manager", cache)
+    monkeypatch.setattr(client, "_fetch", AsyncMock(side_effect=fetch))
+    monkeypatch.setattr(settings, "max_concurrent_tabs", 2)
+
+    discovered = await client.discover_urls(force_refresh=True)
+    interviews = await client.get_all_interviews()
+
+    assert discovered == [experience_url]
+    assert len(interviews) == 1
+    assert interviews[0].company == "PhonePe"
+    assert interviews[0].source_url == experience_url
+    assert client.last_discovery_report["sitemap_experience_urls"] == 0
+    assert client.last_discovery_report["company_pages_discovered"] == 1
+    assert client.last_discovery_report["company_page_experience_urls"] == 1
+    assert client.last_discovery_report["total_experience_urls"] == 1
 
 
 @pytest.mark.asyncio
@@ -179,6 +265,39 @@ async def test_discovery_parser_and_search_work_together_for_current_layout(monk
     assert interviews[0].company == "PhonePe"
     assert len(matches) == 1
     assert cache.values[client.urls_key] == [experience_url]
+
+
+def test_interview_cache_key_is_versioned_after_parser_and_discovery_changes():
+    client = PICTLiveClient()
+    assert ":experience-urls:v3:" in client.urls_key
+    assert ":experiences:v5:" in client.data_key
+
+
+@pytest.mark.asyncio
+async def test_refresh_report_identifies_failed_and_rejected_experience_urls(monkeypatch):
+    good_url = "https://www.pict.live/single/phonepe"
+    bad_fetch_url = "https://www.pict.live/single/fetch-failed"
+    rejected_url = "https://www.pict.live/single/parse-rejected"
+    pages = {
+        good_url: PHONEPE_CURRENT_LAYOUT_HTML,
+        bad_fetch_url: RuntimeError("simulated timeout"),
+        rejected_url: INVALID_EXPERIENCE_HTML,
+    }
+    cache = MemoryCache()
+    client = build_client(monkeypatch, cache, pages)
+
+    results = await client.get_all_interviews(force_refresh=True)
+
+    assert len(results) == 1
+    report = client.last_crawl_report
+    assert report["urls_discovered"] == 3
+    assert report["fetch_failures"] == 1
+    assert report["parse_failures"] == 1
+    assert report["fetch_failed_urls"] == [bad_fetch_url]
+    assert report["parse_rejected_urls"] == [rejected_url]
+    assert report["records_parsed"] == 1
+    assert report["records_returned"] == 1
+    assert report["cache_action"] == "partial_initial_cached"
 
 
 @pytest.mark.asyncio
@@ -264,6 +383,9 @@ async def test_successful_crawl_uses_normal_configured_ttl(monkeypatch):
     assert key == client.data_key
     assert len(records) == 2
     assert ttl == settings.cache_ttl_seconds
+    assert client.last_crawl_report["cache_action"] == "full_refresh_cached"
+    assert client.last_crawl_report["fetch_failures"] == 0
+    assert client.last_crawl_report["parse_failures"] == 0
 
 
 @pytest.mark.asyncio

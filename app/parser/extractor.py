@@ -35,6 +35,39 @@ class ExtractorEngine:
         return node.get_text(" ", strip=True) if node else ""
 
     @staticmethod
+    def discover_company_urls(html: str, base_url: str) -> List[str]:
+        """Find company-detail pages whose directory cards advertise interviews."""
+        soup = BeautifulSoup(html, "lxml")
+        base_host = urlparse(base_url).netloc.casefold()
+        found: List[str] = []
+        seen = set()
+
+        for anchor in soup.select("a[href]"):
+            href = urljoin(base_url, anchor.get("href", ""))
+            parsed = urlparse(href)
+            path = parsed.path.rstrip("/")
+            if (
+                parsed.scheme not in {"http", "https"}
+                or parsed.netloc.casefold() != base_host
+                or not re.fullmatch(r"/companies/[^/]+", path, re.I)
+            ):
+                continue
+
+            # The directory includes companies with zero experiences. Only
+            # follow cards that explicitly advertise one or more interviews.
+            label = ExtractorEngine._text(anchor)
+            count = re.search(r"\b([1-9]\d*)\s+interviews?\b", label, re.I)
+            if not count:
+                continue
+
+            clean = href.split("#", 1)[0].split("?", 1)[0].rstrip("/")
+            if clean not in seen:
+                seen.add(clean)
+                found.append(clean)
+
+        return found
+
+    @staticmethod
     def _label_values(soup: BeautifulSoup, label: str) -> List[str]:
         body = soup.get_text("\n", strip=True)
         pattern = rf"(?im)^\s*{re.escape(label)}\s*:\s*(.+?)\s*$"
