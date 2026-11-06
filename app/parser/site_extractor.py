@@ -66,6 +66,29 @@ class SiteExtractor:
             and left.netloc.casefold() == right.netloc.casefold()
         )
 
+    @staticmethod
+    def _infer_page_type(url: str, title: str, headings: List[str]) -> str:
+        parsed = urlparse(url)
+        route = parsed.path.casefold().strip("/")
+        text = " ".join([route, title, *headings]).casefold()
+        if not route:
+            return "home"
+        if any(token in text for token in ("dashboard", "overview")):
+            return "dashboard"
+        if any(token in text for token in ("statistic", "placement-rate", "analytics", "report")):
+            return "statistics"
+        if any(token in text for token in ("student", "candidate", "profile")):
+            return "student_profile"
+        if any(token in text for token in ("company", "recruiter", "employer")):
+            return "company"
+        if any(token in text for token in ("drive", "job", "opportunit", "opening", "vacanc")):
+            return "opportunities"
+        if any(token in text for token in ("placement", "placed", "offer")):
+            return "placement"
+        if any(token in text for token in ("about", "contact", "faq", "help")):
+            return "information"
+        return "unknown"
+
     @classmethod
     def extract(
         cls,
@@ -139,4 +162,5 @@ class SiteExtractor:
             links=links,
             tables=tables,
             json_ld=json_ld,
+            page_type=cls._infer_page_type(url, title, headings),
         )
