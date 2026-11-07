@@ -169,7 +169,7 @@ class LocalLLMService:
     def _extract_pict_header_metadata(cls, page: CrawledPage) -> Optional[Interview]:
         """Extract fields from PICT's visible article header without LLM inference."""
         lines = [
-            re.sub(r"\\s+", " ", line).strip()
+            re.sub(r"\s+", " ", line).strip()
             for line in (page.text or "").splitlines()
             if line.strip()
         ]
@@ -177,7 +177,7 @@ class LocalLLMService:
             (
                 index
                 for index, line in enumerate(lines)
-                if re.fullmatch(r"Interview\\s+Experience(?:\\s+Fresh)?", line, re.I)
+                if re.fullmatch(r"Interview\s+Experience(?:\s+Fresh)?", line, re.I)
             ),
             None,
         )
@@ -190,10 +190,10 @@ class LocalLLMService:
             if line.casefold() in {"company page", "read story"}:
                 break
             if (
-                re.search(r"\\b[\\d,]+\\s+reads?\\b", line, re.I)
-                or re.search(r"\\b[\\d,]+\\s+min(?:ute)?s?\\s+read\\b", line, re.I)
+                re.search(r"\b[\d,]+\s+reads?\b", line, re.I)
+                or re.search(r"\b[\d,]+\s+min(?:ute)?s?\s+read\b", line, re.I)
                 or re.search(
-                    r"^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),\\s+",
+                    r"^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),\s+",
                     line,
                     re.I,
                 )
@@ -209,7 +209,6 @@ class LocalLLMService:
         company = header_values[1]
         role = header_values[2] if len(header_values) > 2 else None
 
-        # Do not treat generic UI labels or a date/read-count line as a company.
         if company.casefold() in {
             "company page", "read story", "interview experience", "single experience"
         }:
@@ -219,7 +218,7 @@ class LocalLLMService:
         branch = None
         for line in window:
             match = re.fullmatch(
-                r"(?P<branch>[A-Za-z][A-Za-z .&/+()-]{0,30}?)\\s+(?P<year>20\\d{2})",
+                r"(?P<branch>[A-Za-z][A-Za-z .&/+()-]{0,30}?)\s+(?P<year>20\d{2})",
                 line,
             )
             if match:
@@ -230,41 +229,41 @@ class LocalLLMService:
         body = page.text or ""
         date = None
         for pattern in (
-            r"\\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),\\s+[A-Z][a-z]+\\s+\\d{1,2},\\s+\\d{4}\\b",
-            r"\\b[A-Z][a-z]+\\s+\\d{1,2},\\s+\\d{4}\\b",
+            r"\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),\s+[A-Z][a-z]+\s+\d{1,2},\s+\d{4}\b",
+            r"\b[A-Z][a-z]+\s+\d{1,2},\s+\d{4}\b",
         ):
             match = re.search(pattern, body)
             if match:
                 date = match.group(0)
                 break
 
-        reads_match = re.search(r"([\\d,]+)\\s+reads?\\b", body, re.I)
+        reads_match = re.search(r"([\d,]+)\s+reads?\b", body, re.I)
         reads = int(reads_match.group(1).replace(",", "")) if reads_match else None
 
         mode = None
         location = None
         explicit_mode = re.search(
-            r"(?im)^\\s*(?:mode|type)\\s*:\\s*([^|\\n]+)", body
+            r"(?im)^\s*(?:mode|type)\s*:\s*([^|\n]+)", body
         )
         if explicit_mode:
             mode = explicit_mode.group(1).strip()
         else:
             for line in lines:
                 match = re.search(
-                    r"\\b(On-Campus|Off-Campus|Hybrid|Remote|Online|Offline)\\b",
+                    r"\b(On-Campus|Off-Campus|Hybrid|Remote|Online|Offline)\b",
                     line,
                     re.I,
                 )
                 if match:
                     mode = match.group(1)
-                    parts = [part.strip(" 📍\\t") for part in line.split("|")]
+                    parts = [part.strip(" 📍\t") for part in line.split("|")]
                     if len(parts) > 1 and parts[1]:
                         location = parts[1]
                     break
 
         if location is None:
             explicit_location = re.search(
-                r"(?im)^\\s*Location\\s*:\\s*([^\\n]+)", body
+                r"(?im)^\s*Location\s*:\s*([^\n]+)", body
             )
             if explicit_location:
                 location = explicit_location.group(1).strip()
