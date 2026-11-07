@@ -202,3 +202,68 @@ async def test_metadata_fallback_retries_with_compact_source_after_empty_json(mo
     assert result.author == "Atharva Raut"
     assert result.location == "Pune HQ (Kharadi)"
     assert result.reads == 2303
+
+
+
+@pytest.mark.asyncio
+async def test_pict_fallback_extracts_current_article_header_without_llm(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.agent.local_llm import local_llm
+    from app.parser.site_extractor import CrawledPage
+
+    url = "https://www.pict.live/single/atharva-rauts-experience-at-zensar"
+    page = CrawledPage(
+        url=url,
+        title="Zensar Technologies Experience | The Interview Room",
+        text="""the
+Interview Room
+Home
+Interviews
+Tales
+Companies
+Placements
+Login
+Share Experience
+Back to feed
+Single Experience
+Share
+AR
+Interview Experience
+ATHARVA RAUT
+Zensar
+SDE
+Company page
+IT 2026
+Saturday, November 15, 2025
+2915 reads
+✦
+3 min read
+0
+🎉 Zensar – Internship + Full-Time (PPO) Interview Experience
+📍 On-Campus | Pune HQ (Kharadi) | AI/Software Engineer Intern → PPO Opportunity
+🏢 Company Overview
+Zensar is a global technology consulting company.
+Round 1: Online Assessment
+""",
+    )
+
+    monkeypatch.setattr(settings, "local_llm_enabled", True)
+    monkeypatch.setattr(
+        local_llm,
+        "is_available",
+        AsyncMock(side_effect=AssertionError("Ollama should not be needed")),
+    )
+
+    result = await local_llm.extract_interview_metadata(page)
+
+    assert result is not None
+    assert result.company == "Zensar"
+    assert result.role == "SDE"
+    assert result.author == "ATHARVA RAUT"
+    assert result.batch == "2026"
+    assert result.branch == "IT"
+    assert result.mode == "On-Campus"
+    assert result.location == "Pune HQ (Kharadi)"
+    assert result.date == "Saturday, November 15, 2025"
+    assert result.reads == 2915
