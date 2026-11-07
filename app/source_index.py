@@ -508,9 +508,29 @@ class SourceIndex:
             priority = 850
         else:
             priority = 100
-        if requested_company and projection and projection.company_slug == slugify(requested_company):
+        requested_slug = slugify(requested_company)
+        if requested_slug and ((projection and projection.company_slug == requested_slug) or requested_slug in canonicalize_url(url)):
             priority += 1000
         return priority
+
+    async def should_revisit(self, url: str, requested_company: Optional[str] = None) -> tuple[bool, str]:
+        registry = await self.get_registry(url)
+        projection = await self.get(url)
+        requested_slug = slugify(requested_company)
+        if requested_slug and ((projection and projection.company_slug == requested_slug) or requested_slug in canonicalize_url(url)):
+            return True, "requested_company"
+        if registry is None or registry.extraction_status == "discovered":
+            return True, "new"
+        if registry.extraction_status in {"fetch_failed", "rejected"}:
+            return True, "retry"
+        checked = registry.last_checked_at
+        if not checked:
+            return True, "never_checked"
+        try:
+            age = (datetime.now(timezone.utc) - datetime.fromisoformat(checked)).total_seconds()
+        except ValueError:
+            return True, "invalid_freshness"
+        return age >= settings.source_revisit_seconds, "stale" if age >= settings.source_revisit_seconds else "fresh"
 
     async def health(self) -> dict[str, object]:
         client = await self._redis()

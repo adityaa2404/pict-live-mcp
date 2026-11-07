@@ -61,7 +61,9 @@ class CrawlFrontier:
         if client is not None:
             try:
                 # Lower sorted-set scores are claimed first.
-                await client.zadd(self._key("frontier"), {canonical_url: -priority}, gt=True)
+                # Scores are negative priorities and ZPOPMIN claims first, so
+                # a promotion is numerically smaller and must use LT.
+                await client.zadd(self._key("frontier"), {canonical_url: -priority}, lt=True)
             except Exception as exc:
                 logger.warning("Crawl-frontier enqueue failed ({}).", exc)
 

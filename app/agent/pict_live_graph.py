@@ -62,7 +62,12 @@ async def discover(state: PICTLiveCrawlState) -> dict[str, Any]:
         allowed.append(url)
 
     requested_company = state.get("priority_company")
+    scheduled = []
     for url in allowed:
+        revisit, _reason = await source_index.should_revisit(url, requested_company=requested_company)
+        if not revisit:
+            continue
+        scheduled.append(url)
         await crawl_frontier.enqueue(
             url,
             await source_index.crawl_priority(url, requested_company=requested_company),
@@ -85,7 +90,7 @@ async def discover(state: PICTLiveCrawlState) -> dict[str, Any]:
         "fallback_failure_details": [],
         "company_coverage": live_client.last_discovery_report.get("company_coverage", []),
         "coverage_retry_count": 0,
-        "discovery_truncated": len(allowed) > len(selected_urls),
+        "discovery_truncated": len(scheduled) > len(selected_urls),
         "discovery_report": live_client.last_discovery_report,
         "page_latencies_ms": [],
         "max_pages": max_pages,

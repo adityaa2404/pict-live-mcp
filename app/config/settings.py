@@ -62,6 +62,7 @@ class Settings(BaseSettings):
     crawl_redis_url: str | None = Field(default=None, alias="CRAWL_REDIS_URL")
     crawl_key_prefix: str = Field(default="pict-crawl:v1", alias="CRAWL_KEY_PREFIX")
     crawl_lease_seconds: int = Field(default=300, alias="CRAWL_LEASE_SECONDS")
+    source_revisit_seconds: int = Field(default=86400, alias="SOURCE_REVISIT_SECONDS")
 
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
 
