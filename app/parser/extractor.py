@@ -280,12 +280,12 @@ class ExtractorEngine:
         is_pict_article = bool(
             article
             and soup.find("header")
-            and re.search(r"\\bInterview\\s+Experience\\b", article_text, re.I)
+            and re.search(r"\bInterview\s+Experience\b", article_text, re.I)
         )
         if not has_h1 and not is_pict_article:
             return None
 
-        body = (article or soup).get_text("\\n", strip=True)
+        body = (article or soup).get_text("\n", strip=True)
         (
             company,
             role,

@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock
 import pytest
 from langgraph.checkpoint.memory import MemorySaver
 
-from app.agent.pict_live_graph import build_pict_live_graph
+from app.agent.pict_live_graph import build_pict_live_graph, check_coverage
 from app.config.settings import settings
 from app.models.schemas import Interview
 
@@ -255,3 +255,133 @@ async def test_pict_graph_recovers_a_transient_fetch_failure(monkeypatch):
     assert result["fetch_failed_urls"] == []
     assert result["coverage_report"]["fetch_failures"] == 0
     assert result["coverage_report"]["records_parsed_or_recovered"] == 1
+
+
+@pytest.mark.asyncio
+async def test_coverage_reports_discovered_but_unparsed_company_pages_by_url():
+    company_url = "https://www.pict.live/companies/bny-mellon"
+    parsed_url = "https://www.pict.live/single/parsed"
+    missing_url = "https://www.pict.live/single/missing"
+    result = await check_coverage(
+        {
+            "urls": [parsed_url, missing_url],
+            "cursor": 2,
+            "records": [
+                {
+                    "source_url": parsed_url,
+                    # Company aliases vary across source pages; URL membership
+                    # is the reliable join key for crawl coverage.
+                    "company": "The Bank of New York Mellon",
+                }
+            ],
+            "fetch_failed_urls": [],
+            "parse_rejected_urls": [missing_url],
+            "fallback_succeeded_urls": [],
+            "fallback_attempted_urls": [],
+            "fallback_failed_urls": [],
+            "company_coverage": [
+                {
+                    "company": "BNY Mellon",
+                    "url": company_url,
+                    "expected_interviews": 2,
+                    "discovered_count": 2,
+                    "discovered_urls": [parsed_url, missing_url],
+                    "coverage_attempts": 1,
+                }
+            ],
+            "discovery_truncated": False,
+            "page_latencies_ms": [100.0, 120.0],
+        }
+    )
+
+    report = result["coverage_report"]
+    row = report["company_parse_gaps"][0]
+    assert row["parsed_records_exact_name"] == 0
+    assert row["parsed_discovered_interviews"] == 1
+    assert row["unparsed_discovered_interviews"] == 1
+    assert row["missing_parse_urls"] == [missing_url]
+    assert report["company_urls_discovered"] == 2
+    assert report["company_urls_parsed"] == 1
+    assert report["complete"] is False
+
+
+@pytest.mark.asyncio
+async def test_crawl_parse_exceptions_are_not_counted_as_fetch_failures(monkeypatch):
+    from app.services.live_client import live_client
+    from app.parser.extractor import ExtractorEngine
+
+    url = "https://www.pict.live/single/parser-exception"
+    monkeypatch.setattr(live_client, "discover_urls", AsyncMock(return_value=[url]))
+    monkeypatch.setattr(live_client, "_fetch", AsyncMock(return_value=PHONEPE_HTML))
+    monkeypatch.setattr(
+        ExtractorEngine,
+        "parse_interview_page",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(ValueError("bad markup")),
+    )
+    monkeypatch.setattr(live_client, "last_discovery_report", {}, raising=False)
+    monkeypatch.setattr(settings, "local_llm_enabled", False)
+
+    graph = build_pict_live_graph(checkpointer=MemorySaver())
+    result = await graph.ainvoke(
+        {
+            "max_pages": 5,
+            "urls": [],
+            "cursor": 0,
+            "records": [],
+            "fetch_failed_urls": [],
+            "fetch_failures": [],
+            "parse_rejected_urls": [],
+            "fallback_attempted_urls": [],
+            "fallback_succeeded_urls": [],
+            "fallback_failed_urls": [],
+            "company_coverage": [],
+            "coverage_retry_count": 0,
+            "discovery_truncated": False,
+            "coverage_report": {},
+            "page_latencies_ms": [],
+            "discovery_report": {},
+        },
+        config={"configurable": {"thread_id": "pict-parse-exception-test"}},
+    )
+
+    assert result["fetch_failed_urls"] == []
+    assert result["coverage_report"]["fetch_failures"] == 0
+    assert result["coverage_report"]["parse_failures"] == 1
+    assert result["coverage_report"]["parse_failure_details"] == [
+        {"url": url, "error": "bad markup"}
+    ]
+
+
+def test_coverage_route_does_not_rediscover_pages_for_parse_gaps(monkeypatch):
+    from app.agent.pict_live_graph import route_after_coverage
+
+    monkeypatch.setattr(settings, "coverage_retry_limit", 1)
+    state = {
+        "coverage_report": {
+            "company_discovery_gaps": [],
+            "company_parse_gaps": [{"company": "ExampleCo", "unparsed_discovered_interviews": 1}],
+            "company_coverage_gaps": [{"company": "ExampleCo"}],
+        },
+        "coverage_retry_count": 0,
+        "fetch_failed_urls": [],
+        "fetch_recovery_attempts": 0,
+    }
+
+    assert route_after_coverage(state) == "finish"
+
+
+def test_coverage_route_retries_only_company_discovery_gaps(monkeypatch):
+    from app.agent.pict_live_graph import route_after_coverage
+
+    monkeypatch.setattr(settings, "coverage_retry_limit", 1)
+    state = {
+        "coverage_report": {
+            "company_discovery_gaps": [{"company": "ExampleCo", "missing_discovery_links": 1}],
+            "company_parse_gaps": [],
+        },
+        "coverage_retry_count": 0,
+        "fetch_failed_urls": [],
+        "fetch_recovery_attempts": 0,
+    }
+
+    assert route_after_coverage(state) == "rediscover"

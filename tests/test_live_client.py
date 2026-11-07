@@ -406,3 +406,51 @@ async def test_repeated_calls_reuse_cached_partial_results_without_recrawling(mo
     assert client.discover_urls.await_count == 1
     assert len(cache.set_calls) == 1
     assert cache.set_calls[0][2] == PARTIAL_CACHE_TTL_SECONDS
+
+
+PICT_ARTICLE_TEMPLATE_HTML = """
+<html>
+  <head>
+    <title>UPTIQ Experience | The Interview Room</title>
+    <link rel="canonical" href="https://www.pict.live/single/mohit-patils-uptiq-experience">
+  </head>
+  <body>
+    <header><nav>PICT Live</nav></header>
+    <article>
+      <div>Share</div>
+      <div>MP</div>
+      <div>Interview Experience</div>
+      <a href="/profile/public/mohit-patil">Mohit Patil</a>
+      <div>UPTIQ</div>
+      <div>SDE</div>
+      <div>Company page</div>
+      <div>IT</div>
+      <div>2027</div>
+      <div>Saturday, September 26, 2026</div>
+      <div>77 reads</div>
+      <h3>Round 1: Online Assessment</h3>
+      <p>The assessment consisted of core subjects and two DSA questions.</p>
+      <ul><li>How would you generate all valid parentheses combinations?</li></ul>
+      <h3>Round 2: Technical Interview</h3>
+      <p>The interviewer discussed data structures and algorithms.</p>
+    </article>
+  </body>
+</html>
+"""
+
+
+def test_parser_extracts_modern_pict_article_without_h1_or_llm():
+    parsed = ExtractorEngine.parse_interview_page(
+        PICT_ARTICLE_TEMPLATE_HTML,
+        "https://www.pict.live/single/mohit-patils-uptiq-experience",
+    )
+
+    assert parsed is not None
+    assert parsed.company == "UPTIQ"
+    assert parsed.role == "SDE"
+    assert parsed.author == "Mohit Patil"
+    assert parsed.batch == "2027"
+    assert parsed.date == "Saturday, September 26, 2026"
+    assert parsed.reads == 77
+    assert len(parsed.rounds) == 2
+    assert "How would you generate all valid parentheses combinations?" in parsed.questions

@@ -399,14 +399,14 @@ second Playwright browser lifecycle.
 
 ### PICT Live graph
 
-The \`refresh_live_data\` MCP tool now runs a LangGraph workflow:
+The `refresh_live_data` MCP tool now runs a LangGraph workflow:
 
 1. Discover experience URLs from the sitemap, feed, home page and company directory.
 2. Compare company-directory advertised interview counts with discovered detail-page links.
 3. Crawl URLs in bounded batches through the shared Crawl4AI runtime.
-4. Run the existing deterministic \`ExtractorEngine\` first.
+4. Run the existing deterministic `ExtractorEngine` first.
 5. Route only deterministic parser rejections to the local Ollama metadata fallback.
-6. Validate each accepted LLM field against an exact source quote before creating an \`Interview\`.
+6. Validate each accepted LLM field against an exact source quote before creating an `Interview`.
 7. Retry transient fetch failures once and re-discover company pages with coverage gaps once.
 8. Report discovery gaps, fetch failures, parse rejections, fallback outcomes, page latency and cache action.
 
@@ -419,10 +419,10 @@ Placed-27 uses a generic page model because its live business schema has not yet
 ### Durable runs and resume
 
 LangGraph state is checkpointed to the local SQLite file configured by
-\`LANGGRAPH_CHECKPOINT_DB\`. Each refresh returns a run ID.
+`LANGGRAPH_CHECKPOINT_DB`. Each refresh returns a run ID.
 
-- \`pict_live_resume(run_id)\` resumes an interrupted PICT Live crawl.
-- \`placed27_resume(run_id)\` resumes an interrupted Placed-27 crawl.
+- `pict_live_resume(run_id)` resumes an interrupted PICT Live crawl.
+- `placed27_resume(run_id)` resumes an interrupted Placed-27 crawl.
 
 Do not delete the checkpoint database while a run needs to be resumed. The
 database is local runtime state and is excluded from Git.
@@ -431,41 +431,62 @@ database is local runtime state and is excluded from Git.
 
 | Tool | Purpose |
 |---|---|
-| \`placed27_refresh\` | Crawl/index a bounded number of same-host pages; returns run ID and coverage report. |
-| \`placed27_resume\` | Resume a checkpointed Placed-27 crawl. |
-| \`placed27_status\` | Return index and local-model status. |
-| \`placed27_inventory\` | Summarize observed page types, route groups, headings, HTML table columns and JSON-LD types. |
-| \`placed27_list_pages\` | List indexed pages, filtered by route prefix. |
-| \`placed27_list_tables\` | Return actual table headers and rows from one page. |
-| \`placed27_get_page\` | Fetch/read one same-host page. |
-| \`placed27_search\` | BM25 search across visible and structured page content. |
-| \`placed27_ask\` | Local Ollama answer over retrieved pages with source URLs. |
+| `placed27_refresh` | Crawl/index a bounded number of same-host pages; returns run ID and coverage report. |
+| `placed27_resume` | Resume a checkpointed Placed-27 crawl. |
+| `placed27_status` | Return index and local-model status. |
+| `placed27_inventory` | Summarize observed page types, route groups, headings, HTML table columns and JSON-LD types. |
+| `placed27_list_pages` | List indexed pages, filtered by route prefix. |
+| `placed27_list_tables` | Return actual table headers and rows from one page. |
+| `placed27_get_page` | Fetch/read one same-host page. |
+| `placed27_search` | BM25 search across visible and structured page content. |
+| `placed27_ask` | Local Ollama answer over retrieved pages with source URLs. |
 
 These tools intentionally expose observed data rather than assuming the website
 contains a particular student, company, salary, eligibility, or placement schema.
-Run \`placed27_inventory\` after the first successful local crawl. Its observed
+Run `placed27_inventory` after the first successful local crawl. Its observed
 route and column inventory is the basis for adding further domain-specific tools.
 
-### Real-site evaluation
+### PICT Live evaluation and parser regression replay
 
-Run the optional live evaluation harness from the repository root:
+Run the live evaluation harness from the repository root:
 
-\`\`\`powershell
-python scripts/evaluate_live_crawls.py --source all --pict-max-pages 100 --placed-max-pages 25
-\`\`\`
+```powershell
+python scripts/evaluate_live_crawls.py --source pict --pict-max-pages 100
+```
 
-The script fetches three current public PICT Live sample pages, runs the PICT
-agentic crawl, runs the Placed-27 crawl and site inventory, and writes a JSON
-report under \`reports/\`. It records extraction yield, failures, fallback,
-coverage and latency. It requires working network access to both websites.
-It is deliberately not run in ordinary CI because public websites can rate-limit
-or change independently of the code.
+This fetches the three configured public sample pages and runs the checkpointed
+PICT crawl. The report separates network failures from parser exceptions and
+shows discovery coverage separately from extraction coverage. For each company
+card, discovered detail-page URLs are joined to parsed records by canonical
+source URL; a company-name alias therefore cannot hide an unparsed page.
+
+The rejected-page archive can be replayed without network access or Ollama:
+
+```powershell
+python scripts/evaluate_live_crawls.py --source pict --skip-pict-samples --pict-html-zip reports/pict-rejected-html.zip
+```
+
+This deterministic replay counts every HTML fixture, reports parsed and rejected
+pages, and shows the extracted company distribution. Keep the archive local:
+it contains public user-submitted interview content and should not be committed
+to the repository. The harness closes the shared Crawl4AI browser before the
+event loop exits, including when evaluation raises an exception.
+
+Run the ordinary unit suite with:
+
+```powershell
+python -m pytest -q
+```
+
+The live evaluation is intentionally not part of ordinary CI because public
+websites can rate-limit or change independently of the code. The offline ZIP
+replay and parser regression fixtures are suitable for CI.
 
 ### Latency decisions
 
 - One shared Crawl4AI browser runtime for both sites.
 - Two concurrent page fetches by default on memory-constrained machines.
-- Text/light mode and \`domcontentloaded\` readiness instead of waiting for network idle.
+- Text/light mode and `domcontentloaded` readiness instead of waiting for network idle.
 - Batch checkpointing instead of storing a separate full browser context per URL.
 - BM25 ranking before local model Q&A.
 - LLM inference only for rejected PICT pages or explicit Placed-27 Q&A; optional

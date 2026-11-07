@@ -12,7 +12,7 @@ class Settings(BaseSettings):
 
     pict_live_base_url: str = Field(default="https://www.pict.live", alias="PICT_LIVE_BASE_URL")
     headless: bool = Field(default=True, alias="HEADLESS")
-    browser_timeout_ms: int = Field(default=15000, alias="BROWSER_TIMEOUT_MS")
+    browser_timeout_ms: int = Field(default=30000, alias="BROWSER_TIMEOUT_MS")
     max_concurrent_tabs: int = Field(default=5, alias="MAX_CONCURRENT_TABS")
     crawl_concurrency: int = Field(default=2, alias="CRAWL_CONCURRENCY")
     agent_max_pages: int = Field(default=25, alias="AGENT_MAX_PAGES")

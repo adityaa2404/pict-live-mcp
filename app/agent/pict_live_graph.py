@@ -21,6 +21,7 @@ class PICTLiveCrawlState(TypedDict, total=False):
     records: list[dict[str, Any]]
     fetch_failed_urls: list[str]
     fetch_failures: list[dict[str, str]]
+    parse_failure_details: list[dict[str, str]]
     fetch_recovery_attempts: int
     parse_rejected_urls: list[str]
     fallback_attempted_urls: list[str]
@@ -62,6 +63,7 @@ async def discover(state: PICTLiveCrawlState) -> dict[str, Any]:
         "records": [],
         "fetch_failed_urls": [],
         "fetch_failures": [],
+        "parse_failure_details": [],
         "fetch_recovery_attempts": 0,
         "parse_rejected_urls": [],
         "fallback_attempted_urls": [],
@@ -92,7 +94,9 @@ async def crawl_batch(state: PICTLiveCrawlState) -> dict[str, Any]:
     parse_rejected = list(state.get("parse_rejected_urls", []))
     latencies = list(state.get("page_latencies_ms", []))
 
-    async def load(url: str) -> tuple[str, dict[str, Any] | None, dict[str, str] | None, float]:
+    async def load(
+        url: str,
+    ) -> tuple[str, dict[str, Any] | None, dict[str, str] | None, dict[str, str] | None, float]:
         async with semaphore:
             started = time.perf_counter()
             html = None
@@ -107,28 +111,43 @@ async def crawl_batch(state: PICTLiveCrawlState) -> dict[str, Any]:
                     if attempt < 2:
                         await asyncio.sleep(0.25 * attempt)
             elapsed = (time.perf_counter() - started) * 1000
-            if last_error is not None or html is None:
-                return url, None, {"url": url, "error": str(last_error)[:500]}, elapsed
+            if last_error is not None or not html:
+                return (
+                    url,
+                    None,
+                    {"url": url, "error": str(last_error or "Fetch returned empty HTML")[:500]},
+                    None,
+                    elapsed,
+                )
 
             try:
                 interview = ExtractorEngine.parse_interview_page(html, url)
             except Exception as exc:
-                return url, None, {"url": url, "error": f"parse error: {exc}"[:500]}, elapsed
+                return (
+                    url,
+                    None,
+                    None,
+                    {"url": url, "error": str(exc)[:500]},
+                    elapsed,
+                )
 
             if interview is None:
-                return url, None, None, elapsed
-            return url, interview.model_dump(), None, elapsed
+                return url, None, None, None, elapsed
+            return url, interview.model_dump(), None, None, elapsed
 
     results = await asyncio.gather(*(load(url) for url in batch))
     record_map = {item["source_url"]: item for item in records}
 
-    for url, record, failure, elapsed in results:
+    parse_failure_details = list(state.get("parse_failure_details", []))
+    for url, record, fetch_failure, parse_failure, elapsed in results:
         latencies.append(round(elapsed, 2))
-        if failure is not None:
+        if fetch_failure is not None:
             fetch_failed_urls.append(url)
-            fetch_failures.append(failure)
+            fetch_failures.append(fetch_failure)
         elif record is None:
             parse_rejected.append(url)
+            if parse_failure is not None:
+                parse_failure_details.append(parse_failure)
         else:
             record_map[record["source_url"]] = record
 
@@ -138,6 +157,7 @@ async def crawl_batch(state: PICTLiveCrawlState) -> dict[str, Any]:
         "fetch_failed_urls": list(dict.fromkeys(fetch_failed_urls)),
         "fetch_failures": fetch_failures,
         "parse_rejected_urls": list(dict.fromkeys(parse_rejected)),
+        "parse_failure_details": parse_failure_details,
         "page_latencies_ms": latencies,
     }
 
@@ -162,6 +182,7 @@ async def recover_fetch_failures(state: PICTLiveCrawlState) -> dict[str, Any]:
     semaphore = asyncio.Semaphore(max(1, min(settings.crawl_concurrency, 2)))
     records = {item["source_url"]: item for item in state.get("records", [])}
     parse_rejected = list(state.get("parse_rejected_urls", []))
+    parse_failure_details = list(state.get("parse_failure_details", []))
     remaining_failures = []
     failure_details = []
 
@@ -181,8 +202,9 @@ async def recover_fetch_failures(state: PICTLiveCrawlState) -> dict[str, Any]:
             continue
         try:
             item = ExtractorEngine.parse_interview_page(html, url)
-        except Exception:
+        except Exception as exc:
             item = None
+            parse_failure_details.append({"url": url, "error": str(exc)[:500]})
         if item is None:
             parse_rejected.append(url)
         else:
@@ -194,6 +216,7 @@ async def recover_fetch_failures(state: PICTLiveCrawlState) -> dict[str, Any]:
         "fetch_failures": failure_details,
         "fetch_recovery_attempts": 1,
         "parse_rejected_urls": list(dict.fromkeys(parse_rejected)),
+        "parse_failure_details": parse_failure_details,
     }
 
 
@@ -252,6 +275,11 @@ async def llm_fallback(state: PICTLiveCrawlState) -> dict[str, Any]:
 
 async def check_coverage(state: PICTLiveCrawlState) -> dict[str, Any]:
     records = state.get("records", [])
+    record_sources = {
+        str(record.get("source_url", "")).rstrip("/")
+        for record in records
+        if record.get("source_url")
+    }
     record_companies: dict[str, int] = {}
     for record in records:
         company = (record.get("company") or "").casefold().strip()
@@ -259,11 +287,29 @@ async def check_coverage(state: PICTLiveCrawlState) -> dict[str, Any]:
             record_companies[company] = record_companies.get(company, 0) + 1
 
     company_rows = []
+    all_discovered_urls: set[str] = set()
+    all_parsed_company_urls: set[str] = set()
     for entry in state.get("company_coverage", []):
         company = (entry.get("company") or "").casefold().strip()
         matching_count = record_companies.get(company, 0)
         expected = int(entry.get("expected_interviews", 0))
-        discovered = int(entry.get("discovered_count", 0))
+        discovered_urls = {
+            str(url).rstrip("/")
+            for url in entry.get("discovered_urls", [])
+            if url
+        }
+        all_discovered_urls.update(discovered_urls)
+        parsed_urls = discovered_urls & record_sources
+        all_parsed_company_urls.update(parsed_urls)
+
+        discovered = len(discovered_urls) if discovered_urls else int(
+            entry.get("discovered_count", 0)
+        )
+        parsed = len(parsed_urls) if discovered_urls else min(matching_count, discovered)
+        unparsed = max(0, discovered - parsed)
+        missing_parse_urls = sorted(discovered_urls - record_sources)
+        missing_discovery = max(0, expected - discovered)
+
         company_rows.append(
             {
                 "company": entry.get("company"),
@@ -271,8 +317,16 @@ async def check_coverage(state: PICTLiveCrawlState) -> dict[str, Any]:
                 "expected_interviews": expected,
                 "discovered_interviews": discovered,
                 "parsed_records_exact_name": matching_count,
-                "missing_discovery_links": max(0, expected - discovered),
-                "coverage_ratio": round(min(1.0, discovered / expected), 3) if expected else 1.0,
+                "parsed_discovered_interviews": parsed,
+                "unparsed_discovered_interviews": unparsed,
+                "missing_parse_urls": missing_parse_urls,
+                "missing_discovery_links": missing_discovery,
+                "discovery_coverage_ratio": (
+                    round(min(1.0, discovered / expected), 3) if expected else 1.0
+                ),
+                "parse_coverage_ratio": (
+                    round(parsed / discovered, 3) if discovered else 1.0
+                ),
                 "coverage_attempts": int(entry.get("coverage_attempts", 0)),
             }
         )
@@ -284,24 +338,48 @@ async def check_coverage(state: PICTLiveCrawlState) -> dict[str, Any]:
         url for url in state.get("parse_rejected_urls", [])
         if url not in set(state.get("fallback_succeeded_urls", []))
     ]
-    gaps = [row for row in company_rows if row["missing_discovery_links"] > 0]
+    discovery_gaps = [
+        row for row in company_rows if row["missing_discovery_links"] > 0
+    ]
+    parse_gaps = [
+        row for row in company_rows if row["unparsed_discovered_interviews"] > 0
+    ]
+    gaps = [
+        row for row in company_rows
+        if row["missing_discovery_links"] > 0
+        or row["unparsed_discovered_interviews"] > 0
+    ]
     report = {
         "urls_discovered": urls_count,
         "pages_attempted": state.get("cursor", 0),
         "records_parsed_or_recovered": records_count,
         "parse_yield": round(records_count / urls_count, 4) if urls_count else 0.0,
         "fetch_failures": fetch_failures,
+        "parse_failures": len(unresolved_parse),
+        "parse_failure_details": state.get("parse_failure_details", []),
         "unresolved_parse_rejections": len(unresolved_parse),
         "llm_fallback_attempted": len(state.get("fallback_attempted_urls", [])),
         "llm_fallback_succeeded": len(state.get("fallback_succeeded_urls", [])),
         "llm_fallback_failed": len(state.get("fallback_failed_urls", [])),
         "llm_fallback_failure_details": state.get("fallback_failure_details", []),
         "company_cards_checked": len(company_rows),
+        "company_discovery_gaps": discovery_gaps,
+        "company_parse_gaps": parse_gaps,
         "company_coverage_gaps": gaps,
+        "company_urls_discovered": len(all_discovered_urls),
+        "company_urls_parsed": len(all_parsed_company_urls),
+        "company_url_parse_yield": (
+            round(len(all_parsed_company_urls) / len(all_discovered_urls), 4)
+            if all_discovered_urls else None
+        ),
         "discovery_truncated": bool(state.get("discovery_truncated", False)),
         "coverage_retry_count": state.get("coverage_retry_count", 0),
         "mean_page_latency_ms": (
-            round(sum(state.get("page_latencies_ms", [])) / len(state.get("page_latencies_ms", [])), 2)
+            round(
+                sum(state.get("page_latencies_ms", []))
+                / len(state.get("page_latencies_ms", [])),
+                2,
+            )
             if state.get("page_latencies_ms") else None
         ),
     }
@@ -313,16 +391,23 @@ async def check_coverage(state: PICTLiveCrawlState) -> dict[str, Any]:
     )
     return {"coverage_report": report}
 
-
 def route_after_coverage(state: PICTLiveCrawlState) -> str:
     report = state.get("coverage_report", {})
-    gaps = report.get("company_coverage_gaps", [])
+    # Re-crawl company directory pages only for missing links. Re-discovering a
+    # company page cannot fix an already-discovered URL that failed extraction.
+    discovery_gaps = report.get(
+        "company_discovery_gaps",
+        report.get("company_coverage_gaps", []),
+    )
     if (
         state.get("fetch_failed_urls")
         and state.get("fetch_recovery_attempts", 0) < 1
     ):
         return "recover_fetch"
-    if gaps and state.get("coverage_retry_count", 0) < settings.coverage_retry_limit:
+    if (
+        discovery_gaps
+        and state.get("coverage_retry_count", 0) < settings.coverage_retry_limit
+    ):
         return "rediscover"
     return "finish"
 
