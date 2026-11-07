@@ -187,9 +187,8 @@ class LocalLLMService:
                 num_predict=2048,
             ).with_structured_output(
                 InterviewMetadataFallback,
-                # Use Ollama's schema-constrained output instead of unstructured
-                # JSON mode; this reduces malformed/empty JSON responses.
-                method="json_schema",
+                # Use JSON mode for compatibility with the locally tested Qwen model.
+                method="json_mode",
             ).ainvoke(prompt)
 
         try:
