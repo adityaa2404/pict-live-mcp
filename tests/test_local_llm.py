@@ -4,6 +4,29 @@ from app.agent.local_llm import LocalLLMService
 from app.config.settings import settings
 
 
+def test_model_can_disable_ollama_reasoning(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.agent.local_llm import LocalLLMService
+
+    captured = {}
+
+    class FakeChatOllama:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    monkeypatch.setitem(
+        __import__("sys").modules,
+        "langchain_ollama",
+        SimpleNamespace(ChatOllama=FakeChatOllama),
+    )
+
+    LocalLLMService._model(reasoning=False)
+
+    assert captured["reasoning"] is False
+    assert captured["model"] == settings.ollama_model
+
+
 def test_ollama_endpoint_accepts_loopback_hosts(monkeypatch):
     for endpoint in (
         "http://127.0.0.1:11434",
@@ -69,18 +92,20 @@ async def test_pict_llm_fallback_accepts_only_values_with_exact_source_evidence(
         },
     )
 
-    class FakeModel:
-        def with_structured_output(self, schema, *, method):
-            assert schema is InterviewMetadataFallback
-            assert method == "json_mode"
-            return self
+    class FakeResponse:
+        content = answer.model_dump_json()
 
+    class FakeModel:
         async def ainvoke(self, prompt):
-            return answer
+            return FakeResponse()
+
+    def fake_model(*, reasoning=None):
+        assert reasoning is False
+        return FakeModel()
 
     monkeypatch.setattr(settings, "local_llm_enabled", True)
     monkeypatch.setattr(local_llm, "is_available", AsyncMock(return_value=True))
-    monkeypatch.setattr(local_llm, "_model", lambda: FakeModel())
+    monkeypatch.setattr(local_llm, "_model", fake_model)
 
     result = await local_llm.extract_interview_metadata(page)
 
