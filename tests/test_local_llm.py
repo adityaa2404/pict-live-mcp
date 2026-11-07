@@ -69,13 +69,12 @@ async def test_pict_llm_fallback_accepts_only_values_with_exact_source_evidence(
         },
     )
 
-    class StructuredModel:
-        async def ainvoke(self, prompt):
-            return answer
+    class FakeResponse:
+        content = answer.model_dump_json()
 
     class FakeModel:
-        def with_structured_output(self, *args, **kwargs):
-            return StructuredModel()
+        async def ainvoke(self, prompt):
+            return FakeResponse()
 
     monkeypatch.setattr(settings, "local_llm_enabled", True)
     monkeypatch.setattr(local_llm, "is_available", AsyncMock(return_value=True))
