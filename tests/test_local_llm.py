@@ -69,12 +69,14 @@ async def test_pict_llm_fallback_accepts_only_values_with_exact_source_evidence(
         },
     )
 
-    class FakeResponse:
-        content = answer.model_dump_json()
-
     class FakeModel:
+        def with_structured_output(self, schema, *, method):
+            assert schema is InterviewMetadataFallback
+            assert method == "json_mode"
+            return self
+
         async def ainvoke(self, prompt):
-            return FakeResponse()
+            return answer
 
     monkeypatch.setattr(settings, "local_llm_enabled", True)
     monkeypatch.setattr(local_llm, "is_available", AsyncMock(return_value=True))
