@@ -179,7 +179,8 @@ async def main() -> None:
     parser.add_argument("--pict-max-pages", type=int, default=100)
     parser.add_argument("--placed-max-pages", type=int, default=25)
     parser.add_argument("--skip-pict-samples", action="store_true")
-    parser.add_argument("--pict-html-zip", default="", help="Replay deterministic parsing against a saved PICT HTML ZIP archive (no network or Ollama).")
+    parser.add_argument("--pict-html-zip", default="", help="Replay deterministic parsing against a saved PICT HTML ZIP archive.")
+    parser.add_argument("--offline-only", action="store_true", help="Run only the supplied PICT HTML ZIP replay; do not contact websites, start Chromium, or call Ollama.")
     parser.add_argument("--output", default="")
     args = parser.parse_args()
 
@@ -190,25 +191,30 @@ async def main() -> None:
         "results": {},
     }
 
-    if args.source in {"all", "pict"}:
-        if not args.skip_pict_samples:
-            report["results"]["pict_samples"] = await evaluate_pict_samples()
-        report["results"]["pict_agentic_crawl"] = await evaluate_pict_graph(
-            max(1, min(args.pict_max_pages, settings.pict_agent_max_pages))
-        )
-        if args.pict_html_zip:
-            report["results"]["pict_html_corpus"] = evaluate_pict_html_zip(args.pict_html_zip)
-
-    if args.source in {"all", "placed27"}:
-        try:
-            report["results"]["placed27"] = await evaluate_placed27(
-                max(1, min(args.placed_max_pages, settings.agent_max_pages))
+    if args.offline_only:
+        if not args.pict_html_zip:
+            parser.error("--offline-only requires --pict-html-zip.")
+        report["results"]["pict_html_corpus"] = evaluate_pict_html_zip(args.pict_html_zip)
+    else:
+        if args.source in {"all", "pict"}:
+            if not args.skip_pict_samples:
+                report["results"]["pict_samples"] = await evaluate_pict_samples()
+            report["results"]["pict_agentic_crawl"] = await evaluate_pict_graph(
+                max(1, min(args.pict_max_pages, settings.pict_agent_max_pages))
             )
-        except Exception as exc:
-            report["results"]["placed27"] = {
-                "source": settings.placed27_base_url,
-                "error": str(exc)[:1000],
-            }
+            if args.pict_html_zip:
+                report["results"]["pict_html_corpus"] = evaluate_pict_html_zip(args.pict_html_zip)
+
+        if args.source in {"all", "placed27"}:
+            try:
+                report["results"]["placed27"] = await evaluate_placed27(
+                    max(1, min(args.placed_max_pages, settings.agent_max_pages))
+                )
+            except Exception as exc:
+                report["results"]["placed27"] = {
+                    "source": settings.placed27_base_url,
+                    "error": str(exc)[:1000],
+                }
 
     output = Path(args.output) if args.output else (
         Path("reports") / f"live-crawl-evaluation-{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
