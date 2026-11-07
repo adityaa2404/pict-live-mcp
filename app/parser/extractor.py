@@ -271,11 +271,21 @@ class ExtractorEngine:
             return None
 
         soup = BeautifulSoup(html_content, "lxml")
-        title = ExtractorEngine._first_match(soup, ["h1"])
-        if not title:
+        # PICT's current article template intentionally has no h1: its visible
+        # article title is an h2, while the page title lives in <title>. Accept
+        # that template only when the article carries the known experience marker.
+        article = soup.find("article")
+        has_h1 = soup.find("h1") is not None
+        article_text = ExtractorEngine._text(article)
+        is_pict_article = bool(
+            article
+            and soup.find("header")
+            and re.search(r"\\bInterview\\s+Experience\\b", article_text, re.I)
+        )
+        if not has_h1 and not is_pict_article:
             return None
 
-        body = soup.get_text("\n", strip=True)
+        body = (article or soup).get_text("\\n", strip=True)
         (
             company,
             role,
