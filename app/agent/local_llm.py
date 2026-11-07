@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import re
 from typing import Dict, List, Optional
 from urllib.parse import urlparse
 
+from langchain_core.exceptions import OutputParserException
 from pydantic import BaseModel, Field
 
 from app.config.settings import settings
@@ -44,6 +46,9 @@ class InterviewMetadataFallback(BaseModel):
 
 class LocalLLMService:
     """LangChain model adapter that only permits a loopback Ollama endpoint."""
+
+    METADATA_SOURCE_MAX_CHARS = 7000
+    METADATA_RETRY_SOURCE_MAX_CHARS = 3500
 
     @staticmethod
     def _validate_local_endpoint() -> tuple[str, int]:
@@ -101,6 +106,34 @@ class LocalLLMService:
     def _normalise(value: str) -> str:
         return " ".join(value.casefold().split())
 
+    @staticmethod
+    def _metadata_source_text(page: CrawledPage, max_chars: int) -> str:
+        """Build a compact, non-duplicated source for metadata-only extraction."""
+        # SiteExtractor currently sets markdown=text when no separate Markdown
+        # representation is provided. Do not concatenate both: doing so can
+        # consume most of a small local model's context window.
+        source = (page.text or page.markdown or "").strip()
+        if not source and page.json_ld:
+            source = "\n".join(
+                json.dumps(item, ensure_ascii=False, sort_keys=True)
+                for item in page.json_ld
+            )
+        return source[:max_chars]
+
+    @staticmethod
+    def _metadata_prompt(page: CrawledPage, source_text: str) -> str:
+        return (
+            "Extract interview-page metadata from the supplied source. Return only "
+            "values explicitly stated in SOURCE TEXT. Do not infer values from the URL, "
+            "guess missing fields, or create interview rounds. For every non-null "
+            "field, evidence must be a short exact quote copied from SOURCE TEXT. "
+            "If a value cannot be quoted exactly, return null for that field. "
+            "The company field is required. Preserve source wording for dates, "
+            "batch, branch, mode, location, CGPA, reads, and offer status.\n\n"
+            f"URL: {page.url}\nTITLE: {page.title}\n"
+            f"SOURCE TEXT:\n{source_text}"
+        )
+
     async def inspect_page(self, page: CrawledPage) -> PageInsight:
         model = self._model().with_structured_output(
             PageInsight,
@@ -132,35 +165,42 @@ class LocalLLMService:
             facts=grounded,
         )
 
-
     async def extract_interview_metadata(self, page: CrawledPage) -> Optional[Interview]:
         """Recover PICT metadata only when every accepted value has exact evidence."""
         if not settings.local_llm_enabled or not await self.is_available():
             return None
 
-        prompt = (
-            "Return exactly one JSON object and no markdown. The object must contain "
-            "these fields: company (required string), role, author, batch, branch, "
-            "mode, location, date, cgpa, reads, offer_status (optional strings or "
-            "null), and evidence (object mapping each non-null field to an exact "
-            "short quote from SOURCE TEXT). Extract ONLY fields explicitly present "
-            "in SOURCE TEXT. Never infer a company from a URL, guess missing metadata, "
-            "or invent interview rounds. If a field cannot be quoted exactly, set it "
-            "to null. For cgpa and reads, return source-formatted text.\n\n"
-            f"URL: {page.url}\nTITLE: {page.title}\n"
-            f"SOURCE TEXT:\n{page.retrieval_text()[:10000]}"
+        source_text = self._metadata_source_text(
+            page,
+            self.METADATA_SOURCE_MAX_CHARS,
         )
-        # Qwen 3.5 may spend hundreds of tokens in its thinking channel.
-        # Capture that channel separately and leave enough output budget for JSON.
-        # The normal Q&A path keeps the smaller default budget and model behavior.
-        extracted = await self._model(
-            reasoning=True,
-            num_predict=2048,
-        ).with_structured_output(
-            InterviewMetadataFallback,
-            method="json_mode",
-        ).ainvoke(prompt)
-        source = self._normalise(page.retrieval_text())
+        if not source_text:
+            return None
+
+        async def invoke(source: str) -> InterviewMetadataFallback:
+            prompt = self._metadata_prompt(page, source)
+            return await self._model(
+                reasoning=True,
+                num_predict=2048,
+            ).with_structured_output(
+                InterviewMetadataFallback,
+                # Use Ollama's schema-constrained output instead of unstructured
+                # JSON mode; this reduces malformed/empty JSON responses.
+                method="json_schema",
+            ).ainvoke(prompt)
+
+        try:
+            extracted = await invoke(source_text)
+        except OutputParserException:
+            # A long article can still exhaust a small model's generation budget.
+            # Retry once with the top-of-page metadata block, where PICT pages
+            # publish company, role, author, batch, mode, date, and read count.
+            retry_source = source_text[: self.METADATA_RETRY_SOURCE_MAX_CHARS]
+            if len(retry_source) == len(source_text):
+                raise
+            extracted = await invoke(retry_source)
+
+        source = self._normalise(source_text)
 
         def grounded(field: str, value: Optional[str]) -> Optional[str]:
             if not value:
