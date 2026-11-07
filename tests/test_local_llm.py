@@ -96,7 +96,7 @@ async def test_pict_llm_fallback_uses_reasoning_budget_and_accepts_only_grounded
     class FakeModel:
         def with_structured_output(self, schema, *, method):
             assert schema is InterviewMetadataFallback
-            assert method == "json_mode"
+            assert method == "json_schema"
             return self
 
         async def ainvoke(self, prompt):
@@ -119,3 +119,86 @@ async def test_pict_llm_fallback_uses_reasoning_budget_and_accepts_only_grounded
     assert result.batch == "2027"
     assert result.branch == "AIDS"
     assert result.author is None
+
+
+
+@pytest.mark.asyncio
+async def test_metadata_fallback_retries_with_compact_source_after_empty_json(monkeypatch):
+    from langchain_core.exceptions import OutputParserException
+    from unittest.mock import AsyncMock
+
+    from app.agent.local_llm import InterviewMetadataFallback, local_llm
+    from app.parser.site_extractor import SiteExtractor
+
+    filler = "Long article body with additional interview details. " * 180
+    html = f"""
+    <html><head><title>Zensar Technologies Experience</title></head>
+    <body>
+      <h1>Zensar Technologies Interview Experience</h1>
+      <p>Company: Zensar Technologies</p>
+      <p>Role: SDE</p>
+      <p>Author: Atharva Raut</p>
+      <p>Mode: On-Campus</p>
+      <p>Location: Pune HQ (Kharadi)</p>
+      <p>Date: Saturday, November 15, 2025</p>
+      <p>Reads: 2303</p>
+      <p>{filler}</p>
+    </body></html>
+    """
+    page = SiteExtractor.extract(
+        "https://www.pict.live/single/zensar",
+        html,
+        base_url="https://www.pict.live",
+    )
+    answer = InterviewMetadataFallback(
+        company="Zensar Technologies",
+        role="SDE",
+        author="Atharva Raut",
+        mode="On-Campus",
+        location="Pune HQ (Kharadi)",
+        date="Saturday, November 15, 2025",
+        reads="2303",
+        evidence={
+            "company": "Company: Zensar Technologies",
+            "role": "Role: SDE",
+            "author": "Author: Atharva Raut",
+            "mode": "Mode: On-Campus",
+            "location": "Location: Pune HQ (Kharadi)",
+            "date": "Date: Saturday, November 15, 2025",
+            "reads": "Reads: 2303",
+        },
+    )
+
+    prompts = []
+
+    class FakeModel:
+        def with_structured_output(self, schema, *, method):
+            assert schema is InterviewMetadataFallback
+            assert method == "json_schema"
+            return self
+
+        async def ainvoke(self, prompt):
+            prompts.append(prompt)
+            if len(prompts) == 1:
+                raise OutputParserException("Invalid json output: ")
+            return answer
+
+    def fake_model(*, reasoning=None, num_predict=512):
+        assert reasoning is True
+        assert num_predict == 2048
+        return FakeModel()
+
+    monkeypatch.setattr(settings, "local_llm_enabled", True)
+    monkeypatch.setattr(local_llm, "is_available", AsyncMock(return_value=True))
+    monkeypatch.setattr(local_llm, "_model", fake_model)
+
+    result = await local_llm.extract_interview_metadata(page)
+
+    assert len(prompts) == 2
+    assert len(prompts[1]) < len(prompts[0])
+    assert prompts[0].count("Company: Zensar Technologies") == 1
+    assert result is not None
+    assert result.company == "Zensar Technologies"
+    assert result.author == "Atharva Raut"
+    assert result.location == "Pune HQ (Kharadi)"
+    assert result.reads == 2303
