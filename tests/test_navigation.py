@@ -7,7 +7,7 @@ from app.browser.navigation import NavigationEngine, NonRetryableNavigationError
 
 
 @pytest.mark.asyncio
-async def test_detail_page_uses_crawl4ai_readiness_selector(monkeypatch):
+async def test_detail_page_does_not_block_on_readiness_selector(monkeypatch):
     url = "https://www.pict.live/single/example"
     fetch = AsyncMock(return_value="<html><body>detail</body></html>")
     monkeypatch.setattr("app.browser.navigation.crawl4ai_runtime.fetch_html", fetch)
@@ -17,14 +17,14 @@ async def test_detail_page_uses_crawl4ai_readiness_selector(monkeypatch):
     assert html == "<html><body>detail</body></html>"
     fetch.assert_awaited_once_with(
         url,
-        wait_for="css:h1",
+        wait_for=None,
         bypass_cache=True,
         scan_full_page=False,
     )
 
 
 @pytest.mark.asyncio
-async def test_listing_page_uses_crawl4ai_and_full_page_scan(monkeypatch):
+async def test_listing_page_skips_selector_wait_and_scans_full_page(monkeypatch):
     url = "https://www.pict.live/feed"
     fetch = AsyncMock(return_value="<html><body>feed</body></html>")
     monkeypatch.setattr("app.browser.navigation.crawl4ai_runtime.fetch_html", fetch)
@@ -33,7 +33,7 @@ async def test_listing_page_uses_crawl4ai_and_full_page_scan(monkeypatch):
 
     fetch.assert_awaited_once_with(
         url,
-        wait_for='css:a[href*="/single/"]',
+        wait_for=None,
         bypass_cache=True,
         scan_full_page=True,
     )
