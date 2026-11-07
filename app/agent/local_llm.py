@@ -180,7 +180,10 @@ class LocalLLMService:
         async def invoke(source: str) -> InterviewMetadataFallback:
             prompt = self._metadata_prompt(page, source)
             return await self._model(
-                reasoning=True,
+                # Do not enable reasoning for schema-constrained JSON extraction.
+                # ChatOllama moves reasoning into reasoning_content when enabled,
+                # while the structured-output parser reads the final content field.
+                reasoning=False,
                 num_predict=2048,
             ).with_structured_output(
                 InterviewMetadataFallback,
