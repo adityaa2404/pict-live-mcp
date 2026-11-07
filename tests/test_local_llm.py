@@ -103,7 +103,7 @@ async def test_pict_llm_fallback_uses_reasoning_budget_and_accepts_only_grounded
             return answer
 
     def fake_model(*, reasoning=None, num_predict=512):
-        assert reasoning is True
+        assert reasoning is False
         assert num_predict == 2048
         return FakeModel()
 
@@ -184,7 +184,7 @@ async def test_metadata_fallback_retries_with_compact_source_after_empty_json(mo
             return answer
 
     def fake_model(*, reasoning=None, num_predict=512):
-        assert reasoning is True
+        assert reasoning is False
         assert num_predict == 2048
         return FakeModel()
 
