@@ -134,19 +134,14 @@ class LocalLLMService:
             return None
 
         prompt = (
-            "Return exactly one JSON object and no markdown. Use this schema: "
-            "{\\\"company\\\": string, \\\"role\\\": string|null, "
-            "\\\"author\\\": string|null, \\\"batch\\\": string|null, "
-            "\\\"branch\\\": string|null, \\\"mode\\\": string|null, "
-            "\\\"location\\\": string|null, \\\"date\\\": string|null, "
-            "\\\"cgpa\\\": string|null, \\\"reads\\\": string|null, "
-            "\\\"offer_status\\\": string|null, \\\"evidence\\\": object}. "
-            "Extract ONLY fields explicitly present in SOURCE TEXT. Never infer a "
-            "company from a URL, guess missing metadata, or invent interview rounds. "
-            "For every non-null field, put an exact short quote copied verbatim from "
-            "SOURCE TEXT in evidence under the same field name. Company is required. "
-            "If a field cannot be quoted exactly, set it to null. For cgpa and reads, "
-            "return source-formatted text.\\n\\n"
+            "Return exactly one JSON object and no markdown. The object must contain "
+            "these fields: company (required string), role, author, batch, branch, "
+            "mode, location, date, cgpa, reads, offer_status (optional strings or "
+            "null), and evidence (object mapping each non-null field to an exact "
+            "short quote from SOURCE TEXT). Extract ONLY fields explicitly present "
+            "in SOURCE TEXT. Never infer a company from a URL, guess missing metadata, "
+            "or invent interview rounds. If a field cannot be quoted exactly, set it "
+            "to null. For cgpa and reads, return source-formatted text.\n\n"
             f"URL: {page.url}\nTITLE: {page.title}\n"
             f"SOURCE TEXT:\n{page.retrieval_text()[:10000]}"
         )
