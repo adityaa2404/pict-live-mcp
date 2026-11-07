@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import re
 from typing import Dict, List, Optional
 from urllib.parse import urlparse
@@ -132,24 +133,47 @@ class LocalLLMService:
         if not settings.local_llm_enabled or not await self.is_available():
             return None
 
-        model = self._model().with_structured_output(
-            InterviewMetadataFallback,
-            method="json_schema",
-        )
         prompt = (
-            "Extract metadata from this PICT Live interview experience. This is a "
-            "fallback for a deterministic HTML parser, so extract ONLY fields that "
-            "are explicitly present in the source. Never infer a company from a URL, "
-            "never guess missing metadata, and do not summarize or invent interview "
-            "rounds. For every non-null field, provide an exact short evidence quote "
-            "copied verbatim from SOURCE TEXT in the evidence map under the same "
-            "field name. The company is required and must have an evidence quote. "
-            "Leave a field null if you cannot quote it exactly. For cgpa and reads, "
-            "return the source-formatted text, not a converted number.\n\n"
-            f"URL: {page.url}\nTITLE: {page.title}\n"
-            f"SOURCE TEXT:\n{page.retrieval_text()[:10000]}"
+            "Return exactly one JSON object and no markdown. Use this schema: "
+            "{\\\"company\\\": string, \\\"role\\\": string|null, "
+            "\\\"author\\\": string|null, \\\"batch\\\": string|null, "
+            "\\\"branch\\\": string|null, \\\"mode\\\": string|null, "
+            "\\\"location\\\": string|null, \\\"date\\\": string|null, "
+            "\\\"cgpa\\\": string|null, \\\"reads\\\": string|null, "
+            "\\\"offer_status\\\": string|null, \\\"evidence\\\": object}. "
+            "Extract ONLY fields explicitly present in SOURCE TEXT. Never infer a "
+            "company from a URL, guess missing metadata, or invent interview rounds. "
+            "For every non-null field, put an exact short quote copied verbatim from "
+            "SOURCE TEXT in evidence under the same field name. Company is required. "
+            "If a field cannot be quoted exactly, set it to null. For cgpa and reads, "
+            "return source-formatted text.\\n\\n"
+            f"URL: {page.url}\\nTITLE: {page.title}\\n"
+            f"SOURCE TEXT:\\n{page.retrieval_text()[:10000]}"
         )
-        extracted = await model.ainvoke(prompt)
+        response = await self._model().ainvoke(prompt)
+        raw = response.content
+        if isinstance(raw, list):
+            raw = "\\n".join(
+                item.get("text", "") if isinstance(item, dict) else str(item)
+                for item in raw
+            )
+        if not isinstance(raw, str):
+            raise ValueError("Ollama returned a non-text metadata response")
+        # Small local models sometimes wrap JSON in prose or code fences. Recover
+        # the JSON object, but still validate its schema and source evidence below.
+        candidate = raw.strip()
+        candidate = re.sub(r"^\\s*\\x60{3}(?:json)?\\s*|\\s*\\x60{3}\\s*$", "", candidate, flags=re.I)
+        start, end = candidate.find("{"), candidate.rfind("}")
+        if start < 0 or end <= start:
+            raise ValueError(f"Ollama response contained no JSON object: {raw[:240]}")
+        try:
+            extracted = InterviewMetadataFallback.model_validate(
+                json.loads(candidate[start:end + 1])
+            )
+        except Exception as exc:
+            raise ValueError(
+                f"Ollama metadata JSON/schema validation failed: {exc}; output={candidate[:240]}"
+            ) from exc
         source = self._normalise(page.retrieval_text())
 
         def grounded(field: str, value: Optional[str]) -> Optional[str]:
