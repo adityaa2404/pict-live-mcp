@@ -463,7 +463,7 @@ source URL; a company-name alias therefore cannot hide an unparsed page.
 The rejected-page archive can be replayed without network access or Ollama:
 
 ```powershell
-python scripts/evaluate_live_crawls.py --source pict --skip-pict-samples --pict-html-zip reports/pict-rejected-html.zip
+python scripts/evaluate_live_crawls.py --offline-only --pict-html-zip reports/pict-rejected-html.zip
 ```
 
 This deterministic replay counts every HTML fixture, reports parsed and rejected
