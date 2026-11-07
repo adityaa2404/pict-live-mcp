@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 import re
 from typing import Dict, List, Optional
 from urllib.parse import urlparse
@@ -145,30 +144,13 @@ class LocalLLMService:
             f"URL: {page.url}\nTITLE: {page.title}\n"
             f"SOURCE TEXT:\n{page.retrieval_text()[:10000]}"
         )
-        response = await self._model().ainvoke(prompt)
-        raw = response.content
-        if isinstance(raw, list):
-            raw = "\n".join(
-                item.get("text", "") if isinstance(item, dict) else str(item)
-                for item in raw
-            )
-        if not isinstance(raw, str):
-            raise ValueError("Ollama returned a non-text metadata response")
-        # Small local models sometimes wrap JSON in prose or code fences. Recover
-        # the JSON object, but still validate its schema and source evidence below.
-        candidate = raw.strip()
-        candidate = re.sub(r"^\s*\x60{3}(?:json)?\s*|\s*\x60{3}\s*$", "", candidate, flags=re.I)
-        start, end = candidate.find("{"), candidate.rfind("}")
-        if start < 0 or end <= start:
-            raise ValueError(f"Ollama response contained no JSON object: {raw[:240]}")
-        try:
-            extracted = InterviewMetadataFallback.model_validate(
-                json.loads(candidate[start:end + 1])
-            )
-        except Exception as exc:
-            raise ValueError(
-                f"Ollama metadata JSON/schema validation failed: {exc}; output={candidate[:240]}"
-            ) from exc
+        # Use Ollama JSON mode for this extraction path. ChatOllama maps
+        # method="json_mode" to format="json", while LangChain validates the
+        # returned object against the Pydantic schema before evidence checks.
+        extracted = await self._model().with_structured_output(
+            InterviewMetadataFallback,
+            method="json_mode",
+        ).ainvoke(prompt)
         source = self._normalise(page.retrieval_text())
 
         def grounded(field: str, value: Optional[str]) -> Optional[str]:
