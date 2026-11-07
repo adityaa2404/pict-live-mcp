@@ -46,7 +46,22 @@ class Settings(BaseSettings):
     redis_port: int = Field(default=6379, alias="REDIS_PORT")
     redis_db: int = Field(default=0, alias="REDIS_DB")
     cache_ttl_seconds: int = Field(default=900, alias="CACHE_TTL_SECONDS")
+    cache_stale_ttl_seconds: int = Field(default=3600, alias="CACHE_STALE_TTL_SECONDS")
+    page_cache_ttl_seconds: int = Field(default=900, alias="PAGE_CACHE_TTL_SECONDS")
+    query_cache_ttl_seconds: int = Field(default=600, alias="QUERY_CACHE_TTL_SECONDS")
+    refresh_lock_seconds: int = Field(default=120, alias="REFRESH_LOCK_SECONDS")
     redis_retry_seconds: int = Field(default=10, alias="REDIS_RETRY_SECONDS")
+
+    # Optional durable source registry.  Set this to a dedicated Upstash Redis
+    # TLS URL (rediss://...) or a separate local Redis URL.  It must not point
+    # at an eviction-enabled cache database.
+    index_redis_url: str | None = Field(default=None, alias="INDEX_REDIS_URL")
+    index_key_prefix: str = Field(default="pict-index:v1", alias="INDEX_KEY_PREFIX")
+    index_search_name: str = Field(default="pict_source_pages_v1", alias="INDEX_SEARCH_NAME")
+    index_search_enabled: bool = Field(default=False, alias="INDEX_SEARCH_ENABLED")
+    crawl_redis_url: str | None = Field(default=None, alias="CRAWL_REDIS_URL")
+    crawl_key_prefix: str = Field(default="pict-crawl:v1", alias="CRAWL_KEY_PREFIX")
+    crawl_lease_seconds: int = Field(default=300, alias="CRAWL_LEASE_SECONDS")
 
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
 

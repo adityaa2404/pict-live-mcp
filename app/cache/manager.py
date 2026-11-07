@@ -16,6 +16,8 @@ class CacheManager:
     def __init__(self) -> None:
         self._redis_client: Optional[aioredis.Redis] = None
         self._memory_cache: Dict[str, Tuple[str, float]] = {}
+        self._memory_stale_cache: Dict[str, Tuple[str, float]] = {}
+        self._memory_locks: Dict[str, float] = {}
         self._redis_retry_at = 0.0
 
     async def _drop_redis(self) -> None:
@@ -68,7 +70,6 @@ class CacheManager:
         cached = self._memory_cache.get(key)
         if cached is None:
             return None
-
         value, expires_at = cached
         if time.monotonic() >= expires_at:
             self._memory_cache.pop(key, None)
@@ -79,6 +80,30 @@ class CacheManager:
         except json.JSONDecodeError:
             self._memory_cache.pop(key, None)
             return None
+
+    async def get_with_stale(self, key: str) -> tuple[Optional[Any], bool]:
+        """Return a fresh value when possible, otherwise a bounded stale copy.
+
+        Redis TTL expiry is authoritative for shared cache entries. The local
+        stale copy is intentionally process-scoped: it is a resilience aid, not
+        a second durable source of truth.
+        """
+
+        fresh = await self.get(key)
+        if fresh is not None:
+            return fresh, False
+        cached = self._memory_stale_cache.get(key)
+        if cached is None:
+            return None, False
+        value, stale_expires_at = cached
+        if time.monotonic() >= stale_expires_at:
+            self._memory_stale_cache.pop(key, None)
+            return None, False
+        try:
+            return json.loads(value), True
+        except json.JSONDecodeError:
+            self._memory_stale_cache.pop(key, None)
+            return None, False
 
     async def set(self, key: str, value: Any, ttl: Optional[int] = None) -> None:
         ttl_seconds = max(1, ttl if ttl is not None else settings.cache_ttl_seconds)
@@ -97,6 +122,10 @@ class CacheManager:
             encoded,
             time.monotonic() + ttl_seconds,
         )
+        self._memory_stale_cache[key] = (
+            encoded,
+            time.monotonic() + ttl_seconds + max(1, settings.cache_stale_ttl_seconds),
+        )
 
     async def delete(self, key: str) -> None:
         client = await self._get_redis()
@@ -106,6 +135,41 @@ class CacheManager:
             except Exception:
                 await self._drop_redis()
         self._memory_cache.pop(key, None)
+        self._memory_stale_cache.pop(key, None)
+
+    async def acquire_lock(self, key: str, ttl_seconds: int) -> bool:
+        """Acquire a short distributed lease, with a process-local fallback."""
+        ttl_seconds = max(1, ttl_seconds)
+        client = await self._get_redis()
+        if client is not None:
+            try:
+                return bool(await client.set(key, "1", nx=True, ex=ttl_seconds))
+            except Exception as exc:
+                logger.warning(f"Redis lock acquire failed ({exc}); using memory.")
+                await self._drop_redis()
+        now = time.monotonic()
+        expiry = self._memory_locks.get(key, 0.0)
+        if expiry > now:
+            return False
+        self._memory_locks[key] = now + ttl_seconds
+        return True
+
+    async def release_lock(self, key: str) -> None:
+        client = await self._get_redis()
+        if client is not None:
+            try:
+                await client.delete(key)
+            except Exception:
+                await self._drop_redis()
+        self._memory_locks.pop(key, None)
+
+    async def status(self) -> Dict[str, Any]:
+        client = await self._get_redis()
+        return {
+            "backend": "redis" if client is not None else "memory",
+            "fresh_memory_keys": len(self._memory_cache),
+            "stale_memory_keys": len(self._memory_stale_cache),
+        }
 
 
 cache_manager = CacheManager()

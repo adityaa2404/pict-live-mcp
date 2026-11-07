@@ -143,6 +143,21 @@ local development; without it, the in-memory fallback is used.
 The crawler uses bounded concurrency and caching to avoid repeatedly fetching
 the same public pages. It is not a mirror or a permanent archive of pict.live.
 
+### Persistent source index and frontier
+
+The optional persistent source index stores canonical source URLs, freshness,
+extraction status, content fingerprints, and compact searchable projections.
+It does not retain permanent copies of page HTML. Configure `INDEX_REDIS_URL`
+with a dedicated, eviction-disabled Upstash/Redis database to share this index
+across MCP processes. Without it, local development uses an in-process
+fallback.
+
+The agentic crawler places discovered URLs into a separate priority frontier.
+Unknown and previously unparsed URLs are prioritized; `refresh_live_data` can
+also receive `priority_company` to prioritize that company's indexed URLs.
+Use `search_source_index` for compact persistent-projection search and
+`source_index_status` to inspect index/frontier connectivity.
+
 ## Exposed MCP tools
 
 The server exposes the original 16 PICT Live tools plus agentic crawl,
@@ -151,7 +166,9 @@ resume, inventory, and inspection tools through
 
 | Tool | Arguments | Description |
 |---|---|---|
-| `refresh_live_data` | None | Force a fresh crawl and return the number of loaded experiences. |
+| `refresh_live_data` | `max_pages`, `run_id`, `priority_company` optional | Run a prioritized fresh crawl and return diagnostics. |
+| `search_source_index` | `query`, filters optional | Search compact persistent source projections. |
+| `source_index_status` | None | Report source-index and crawl-frontier backend status. |
 | `search_company` | `company` | Find current experiences for a company using exact, partial, or close matching. |
 | `get_candidate_interviews` | `candidate_name` | Find experiences authored by a candidate. |
 | `get_company_questions_by_topic` | `company`, `topic` | Return source questions matching a company and topic. |
@@ -274,6 +291,13 @@ See [`.env.example`](./.env.example):
 | `REDIS_DB` | `0` | Redis database number. |
 | `CACHE_TTL_SECONDS` | `900` | TTL for a complete live index. |
 | `REDIS_RETRY_SECONDS` | `10` | Delay before retrying unavailable Redis. |
+| `INDEX_REDIS_URL` | unset | Dedicated durable source-index Redis/Upstash URL. |
+| `INDEX_KEY_PREFIX` | `pict-index:v1` | Namespace for source registry and page projections. |
+| `INDEX_SEARCH_NAME` | `pict_source_pages_v1` | Reserved Upstash Search index name. |
+| `INDEX_SEARCH_ENABLED` | `false` | Enables provider-specific Upstash Search setup when deployed. |
+| `CRAWL_REDIS_URL` | unset | Dedicated cache Redis/Upstash URL for the shared crawl frontier. |
+| `CRAWL_KEY_PREFIX` | `pict-crawl:v1` | Namespace for frontier and URL leases. |
+| `CRAWL_LEASE_SECONDS` | `300` | Lease duration for a claimed crawl URL. |
 | `LOG_LEVEL` | `INFO` | Application log level. |
 
 ## Testing
@@ -284,6 +308,22 @@ python -m pytest tests/ -v
 
 The CI workflow also compiles the source, checks dependencies, and runs the
 test suite. See [`.github/workflows/ci.yml`](./.github/workflows/ci.yml).
+
+## Operations
+
+Use `source_index_status` to inspect cache, source-index, frontier, runtime,
+and most-recent-crawl state from an MCP client. A completed crawl is only
+considered complete when its report has no fetch/parse/coverage gaps and was
+not truncated. Run the offline parser regression before changing extraction:
+
+```powershell
+python scripts/evaluate_live_crawls.py --offline-only --pict-html-zip reports/pict-rejected-html.zip
+```
+
+For production, set dedicated `INDEX_REDIS_URL` and `CRAWL_REDIS_URL` values,
+keep eviction disabled for the index database, retain HTML only through its
+TTL cache, and alert on a false crawl `complete` value or a declining parse
+yield.
 
 ## Project structure
 

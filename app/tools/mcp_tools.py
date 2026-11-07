@@ -4,11 +4,13 @@ from typing import Any, Dict, List, Optional
 from fastmcp import FastMCP
 
 from app.models.schemas import Interview
+from app.observability import runtime_metrics
 from app.services.compare import AnalyticsService
 from app.services.live_client import live_client
 from app.services.placed27_client import placed27_client
 from app.services.search import SearchEngine
 from app.services.summarizer import SummarizerService
+from app.source_index import SourceIndexQuery, source_index
 
 
 def _date_key(value: Optional[str]) -> datetime:
@@ -30,14 +32,59 @@ def register_tools(mcp: FastMCP) -> None:
     async def refresh_live_data(
         max_pages: int = 1000,
         run_id: Optional[str] = None,
+        priority_company: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Run the checkpointed LangGraph PICT crawl and report extraction/coverage diagnostics."""
-        items = await live_client.agentic_refresh(max_pages=max_pages, run_id=run_id)
+        """Run a checkpointed crawl, prioritizing one company's known URLs when supplied."""
+        items = await live_client.agentic_refresh(
+            max_pages=max_pages,
+            run_id=run_id,
+            priority_company=priority_company,
+        )
         return {
             "live": True,
             "experiences_loaded": len(items),
             "crawl_report": live_client.last_crawl_report,
             "run_id": live_client.last_crawl_report.get("run_id"),
+        }
+
+    @mcp.tool()
+    async def search_source_index(
+        query: str = "",
+        company: Optional[str] = None,
+        role_family: Optional[str] = None,
+        employment_type: Optional[str] = None,
+        batch: Optional[str] = None,
+        limit: int = 10,
+    ) -> Dict[str, Any]:
+        """Search persistent PICT source projections without rebuilding the in-memory interview corpus."""
+        results = await source_index.search(
+            SourceIndexQuery(
+                query=query,
+                company_slug=company,
+                role_family=role_family,
+                employment_type=employment_type,
+                batch=batch,
+                limit=limit,
+            )
+        )
+        return {
+            "query": query,
+            "total": len(results),
+            "results": [item.model_dump() for item in results],
+        }
+
+    @mcp.tool()
+    async def source_index_status() -> Dict[str, Any]:
+        """Report durable index and crawl-frontier backend status."""
+        from app.cache.manager import cache_manager
+        from app.crawl_frontier import crawl_frontier
+
+        return {
+            "source_index": await source_index.health(),
+            "crawl_frontier": await crawl_frontier.status(),
+            "cache": await cache_manager.status(),
+            "runtime": runtime_metrics.snapshot(),
+            "last_pict_crawl": live_client.last_crawl_report,
         }
 
     @mcp.tool()

@@ -84,6 +84,9 @@ class MemoryCache:
         value = self.values.get(key)
         return deepcopy(value)
 
+    async def get_with_stale(self, key):
+        return await self.get(key), False
+
     async def set(self, key, value, ttl=None):
         saved = deepcopy(value)
         self.values[key] = saved
@@ -313,8 +316,9 @@ async def test_partial_initial_crawl_caches_successful_records_for_short_ttl(mon
     interviews = await client.get_all_interviews()
 
     assert {item.company for item in interviews} == {"PhonePe", "Siemens"}
-    assert len(cache.set_calls) == 1
-    key, records, ttl = cache.set_calls[0]
+    data_writes = [call for call in cache.set_calls if call[0] == client.data_key]
+    assert len(data_writes) == 1
+    key, records, ttl = data_writes[0]
     assert key == client.data_key
     assert len(records) == 2
     assert ttl == PARTIAL_CACHE_TTL_SECONDS == 180
@@ -378,8 +382,9 @@ async def test_successful_crawl_uses_normal_configured_ttl(monkeypatch):
     interviews = await client.get_all_interviews()
 
     assert len(interviews) == 2
-    assert len(cache.set_calls) == 1
-    key, records, ttl = cache.set_calls[0]
+    data_writes = [call for call in cache.set_calls if call[0] == client.data_key]
+    assert len(data_writes) == 1
+    key, records, ttl = data_writes[0]
     assert key == client.data_key
     assert len(records) == 2
     assert ttl == settings.cache_ttl_seconds
@@ -404,8 +409,9 @@ async def test_repeated_calls_reuse_cached_partial_results_without_recrawling(mo
     assert second[0].company == "PhonePe"
     assert client._fetch.await_count == 2
     assert client.discover_urls.await_count == 1
-    assert len(cache.set_calls) == 1
-    assert cache.set_calls[0][2] == PARTIAL_CACHE_TTL_SECONDS
+    data_writes = [call for call in cache.set_calls if call[0] == client.data_key]
+    assert len(data_writes) == 1
+    assert data_writes[0][2] == PARTIAL_CACHE_TTL_SECONDS
 
 
 PICT_ARTICLE_TEMPLATE_HTML = """

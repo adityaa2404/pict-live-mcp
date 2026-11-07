@@ -12,8 +12,10 @@ from app.browser.navigation import NavigationEngine
 from app.cache.manager import cache_manager
 from app.config.settings import settings
 from app.models.schemas import Interview, Profile
+from app.observability import runtime_metrics
 from app.parser.extractor import ExtractorEngine
 from app.services.search import SearchEngine
+from app.source_index import source_index
 from app.utils.logger import logger
 
 
@@ -40,6 +42,16 @@ class PICTLiveClient:
 
     async def _fetch(self, url: str) -> str:
         return await NavigationEngine.fetch_page_html(url)
+
+    async def _fetch_cached(self, url: str) -> str:
+        """Use a TTL page cache only for non-forced, ordinary reads."""
+        cache_key = f"pict-live:page:v1:{hashlib.sha256(url.encode('utf-8')).hexdigest()}"
+        cached = await cache_manager.get(cache_key)
+        if isinstance(cached, str) and cached:
+            return cached
+        html = await self._fetch(url)
+        await cache_manager.set(cache_key, html, ttl=settings.page_cache_ttl_seconds)
+        return html
 
     @staticmethod
     def _validated_cached_interviews(cached: object) -> Optional[List[Interview]]:
@@ -236,6 +248,10 @@ class PICTLiveClient:
             "total_experience_urls": len(result),
             "urls_discovered": len(result),
         }
+        self.last_discovery_report["source_registry_urls"] = await source_index.observe_urls(
+            result,
+            source_id="pict-live",
+        )
         if result:
             await cache_manager.set(self.urls_key, result)
         return result
@@ -245,6 +261,7 @@ class PICTLiveClient:
         max_pages: Optional[int] = None,
         run_id: Optional[str] = None,
         resume: bool = False,
+        priority_company: Optional[str] = None,
     ) -> List[Interview]:
         """Run/resume the checkpointed LangGraph crawl for a full PICT refresh."""
         from app.agent.checkpointing import checkpoint_config, open_sqlite_checkpointer
@@ -269,6 +286,7 @@ class PICTLiveClient:
         )
 
         async with self._crawl_lock:
+            runtime_metrics.started()
             async with open_sqlite_checkpointer(settings.langgraph_checkpoint_db) as saver:
                 graph = build_pict_live_graph(checkpointer=saver)
                 if resume:
@@ -297,6 +315,8 @@ class PICTLiveClient:
                             "coverage_report": {},
                             "page_latencies_ms": [],
                             "discovery_report": {},
+                            "frontier_claimed_urls": [],
+                            "priority_company": priority_company.strip() if priority_company else None,
                         },
                         config=config,
                     )
@@ -309,11 +329,23 @@ class PICTLiveClient:
                 except Exception as exc:
                     logger.warning(f"Agentic crawl returned an invalid record: {exc}")
             interviews = list(records_by_url.values())
+            index_counts = await source_index.index_interviews(
+                interviews,
+                source_id="pict-live",
+            )
 
             cached = self._validated_cached_interviews(
                 await cache_manager.get(self.data_key)
             )
             report = dict(state.get("coverage_report", {}))
+            from app.crawl_frontier import crawl_frontier
+
+            completed_urls = [item.source_url for item in interviews]
+            claimed_urls = state.get("frontier_claimed_urls", [])
+            await crawl_frontier.complete(completed_urls)
+            retry_urls = [url for url in claimed_urls if url not in set(completed_urls)]
+            if retry_urls:
+                await crawl_frontier.defer(retry_urls)
             fetch_failed_urls = state.get("fetch_failed_urls", [])
             unresolved_parse = [
                 url for url in state.get("parse_rejected_urls", [])
@@ -363,9 +395,13 @@ class PICTLiveClient:
                 "llm_fallback_failed_urls": state.get("fallback_failed_urls", []),
                 "records_parsed": len(interviews),
                 "records_returned": len(returned),
+                "source_index": index_counts,
+                "frontier_claimed": len(claimed_urls),
+                "frontier_requeued": len(retry_urls),
                 "cache_action": cache_action,
                 "resumed": resume,
             }
+            runtime_metrics.completed(self.last_crawl_report)
             logger.info(
                 "PICT Live agentic crawl {} completed with {} records and {} coverage gaps.",
                 selected_run_id,
@@ -378,18 +414,26 @@ class PICTLiveClient:
         return await self.agentic_refresh(run_id=run_id, resume=True)
 
     async def get_all_interviews(self, force_refresh: bool = False) -> List[Interview]:
-        cached = self._validated_cached_interviews(
-            await cache_manager.get(self.data_key)
-        )
+        cached_value, cached_is_stale = await cache_manager.get_with_stale(self.data_key)
+        cached = self._validated_cached_interviews(cached_value)
         if not force_refresh and cached is not None:
+            self.last_crawl_report = {
+                "records_returned": len(cached),
+                "cache_action": "stale_cache_served" if cached_is_stale else "fresh_cache_served",
+                "stale": cached_is_stale,
+            }
             return cached
 
         async with self._crawl_lock:
             # Re-check inside the lock so concurrent first requests share one crawl.
-            cached = self._validated_cached_interviews(
-                await cache_manager.get(self.data_key)
-            )
+            cached_value, cached_is_stale = await cache_manager.get_with_stale(self.data_key)
+            cached = self._validated_cached_interviews(cached_value)
             if not force_refresh and cached is not None:
+                self.last_crawl_report = {
+                    "records_returned": len(cached),
+                    "cache_action": "stale_cache_served" if cached_is_stale else "fresh_cache_served",
+                    "stale": cached_is_stale,
+                }
                 return cached
 
             urls = await self.discover_urls(force_refresh=force_refresh)
@@ -431,7 +475,7 @@ class PICTLiveClient:
                 nonlocal fetch_failures, parse_failures
                 async with semaphore:
                     try:
-                        html = await self._fetch(url)
+                        html = await (self._fetch(url) if force_refresh else self._fetch_cached(url))
                     except Exception as exc:
                         fetch_failures += 1
                         fetch_failed_urls.append(url)
@@ -517,6 +561,10 @@ class PICTLiveClient:
                     return cached
 
             self.last_crawl_report["records_returned"] = len(interviews)
+            self.last_crawl_report["source_index"] = await source_index.index_interviews(
+                interviews,
+                source_id="pict-live",
+            )
             logger.info(
                 f"Loaded {len(interviews)} live PICT experiences "
                 f"from {len(urls)} discovered URLs."
