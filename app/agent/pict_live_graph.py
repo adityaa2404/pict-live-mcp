@@ -26,6 +26,7 @@ class PICTLiveCrawlState(TypedDict, total=False):
     fallback_attempted_urls: list[str]
     fallback_succeeded_urls: list[str]
     fallback_failed_urls: list[str]
+    fallback_failure_details: list[dict[str, str]]
     company_coverage: list[dict[str, Any]]
     coverage_retry_count: int
     discovery_truncated: bool
@@ -66,6 +67,7 @@ async def discover(state: PICTLiveCrawlState) -> dict[str, Any]:
         "fallback_attempted_urls": [],
         "fallback_succeeded_urls": [],
         "fallback_failed_urls": [],
+        "fallback_failure_details": [],
         "company_coverage": live_client.last_discovery_report.get("company_coverage", []),
         "coverage_retry_count": 0,
         "discovery_truncated": len(allowed) > max_pages,
@@ -207,6 +209,7 @@ async def llm_fallback(state: PICTLiveCrawlState) -> dict[str, Any]:
     attempted = list(state.get("fallback_attempted_urls", []))
     succeeded = list(state.get("fallback_succeeded_urls", []))
     failed = list(state.get("fallback_failed_urls", []))
+    failure_details = list(state.get("fallback_failure_details", []))
     records = {item["source_url"]: item for item in state.get("records", [])}
 
     if not settings.local_llm_enabled or not targets:
@@ -230,17 +233,20 @@ async def llm_fallback(state: PICTLiveCrawlState) -> dict[str, Any]:
             item = await local_llm.extract_interview_metadata(page)
             if item is None:
                 failed.append(url)
+                failure_details.append({"url": url, "error": "Fallback returned no grounded interview metadata"})
                 continue
             records[item.source_url] = item.model_dump()
             succeeded.append(url)
-        except Exception:
+        except Exception as exc:
             failed.append(url)
+            failure_details.append({"url": url, "error": str(exc)[:500]})
 
     return {
         "records": list(records.values()),
         "fallback_attempted_urls": attempted,
         "fallback_succeeded_urls": succeeded,
         "fallback_failed_urls": list(dict.fromkeys(failed)),
+        "fallback_failure_details": failure_details,
     }
 
 
@@ -289,6 +295,7 @@ async def check_coverage(state: PICTLiveCrawlState) -> dict[str, Any]:
         "llm_fallback_attempted": len(state.get("fallback_attempted_urls", [])),
         "llm_fallback_succeeded": len(state.get("fallback_succeeded_urls", [])),
         "llm_fallback_failed": len(state.get("fallback_failed_urls", [])),
+        "llm_fallback_failure_details": state.get("fallback_failure_details", []),
         "company_cards_checked": len(company_rows),
         "company_coverage_gaps": gaps,
         "discovery_truncated": bool(state.get("discovery_truncated", False)),
