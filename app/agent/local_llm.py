@@ -164,12 +164,12 @@ class LocalLLMService:
             )
 
         candidate = raw.strip()
-        candidate = re.sub(
-            r"^\\s*\\x60{3}(?:json)?\\s*|\\s*\\x60{3}\\s*$",
-            "",
-            candidate,
-            flags=re.I,
-        )
+        if candidate[:7].casefold() == "```json":
+            candidate = candidate[7:].strip()
+        elif candidate.startswith("```"):
+            candidate = candidate[3:].strip()
+        if candidate.endswith("```"):
+            candidate = candidate[:-3].strip()
         start, end = candidate.find("{"), candidate.rfind("}")
         if start < 0 or end <= start:
             raise ValueError(
