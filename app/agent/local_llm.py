@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import re
 from typing import Dict, List, Optional
 from urllib.parse import urlparse
@@ -78,7 +79,7 @@ class LocalLLMService:
                     pass
 
     @classmethod
-    def _model(cls):
+    def _model(cls, *, reasoning: bool | None = None):
         cls._validate_local_endpoint()
         from langchain_ollama import ChatOllama
 
@@ -89,6 +90,7 @@ class LocalLLMService:
             num_ctx=settings.ollama_num_ctx,
             num_predict=512,
             keep_alive="60s",
+            reasoning=reasoning,
         )
 
     @staticmethod
@@ -144,13 +146,45 @@ class LocalLLMService:
             f"URL: {page.url}\nTITLE: {page.title}\n"
             f"SOURCE TEXT:\n{page.retrieval_text()[:10000]}"
         )
-        # Use Ollama JSON mode for this extraction path. ChatOllama maps
-        # method="json_mode" to format="json", while LangChain validates the
-        # returned object against the Pydantic schema before evidence checks.
-        extracted = await self._model().with_structured_output(
-            InterviewMetadataFallback,
-            method="json_mode",
-        ).ainvoke(prompt)
+        # Qwen 3.5 can spend its output budget in the thinking channel and
+        # leave message.content empty. Disable reasoning for this extraction call.
+        # Its Ollama JSON-format enforcement is not reliable with thinking
+        # disabled, so request JSON in the prompt and validate it ourselves.
+        response = await self._model(reasoning=False).ainvoke(prompt)
+        raw = response.content
+        if isinstance(raw, list):
+            raw = "\n".join(
+                item.get("text", "") if isinstance(item, dict) else str(item)
+                for item in raw
+            )
+        if not isinstance(raw, str) or not raw.strip():
+            raise ValueError(
+                "Ollama returned empty metadata content with reasoning disabled. "
+                "Check the configured model and Ollama version."
+            )
+
+        candidate = raw.strip()
+        candidate = re.sub(
+            r"^\\s*\\x60{3}(?:json)?\\s*|\\s*\\x60{3}\\s*$",
+            "",
+            candidate,
+            flags=re.I,
+        )
+        start, end = candidate.find("{"), candidate.rfind("}")
+        if start < 0 or end <= start:
+            raise ValueError(
+                f"Ollama metadata response contained no JSON object: {raw[:240]}"
+            )
+        try:
+            extracted = InterviewMetadataFallback.model_validate(
+                json.loads(candidate[start:end + 1])
+            )
+        except Exception as exc:
+            raise ValueError(
+                "Ollama metadata JSON/schema validation failed: "
+                f"{exc}; output={candidate[:240]}"
+            ) from exc
+
         source = self._normalise(page.retrieval_text())
 
         def grounded(field: str, value: Optional[str]) -> Optional[str]:
