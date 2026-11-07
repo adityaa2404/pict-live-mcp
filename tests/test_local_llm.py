@@ -4,7 +4,7 @@ from app.agent.local_llm import LocalLLMService
 from app.config.settings import settings
 
 
-def test_model_can_disable_ollama_reasoning(monkeypatch):
+def test_model_can_configure_ollama_reasoning_and_output_budget(monkeypatch):
     from types import SimpleNamespace
 
     from app.agent.local_llm import LocalLLMService
@@ -21,9 +21,10 @@ def test_model_can_disable_ollama_reasoning(monkeypatch):
         SimpleNamespace(ChatOllama=FakeChatOllama),
     )
 
-    LocalLLMService._model(reasoning=False)
+    LocalLLMService._model(reasoning=True, num_predict=2048)
 
-    assert captured["reasoning"] is False
+    assert captured["reasoning"] is True
+    assert captured["num_predict"] == 2048
     assert captured["model"] == settings.ollama_model
 
 
@@ -56,7 +57,7 @@ def test_ollama_endpoint_rejects_non_loopback_hosts(monkeypatch, endpoint):
 
 
 @pytest.mark.asyncio
-async def test_pict_llm_fallback_accepts_only_values_with_exact_source_evidence(monkeypatch):
+async def test_pict_llm_fallback_uses_reasoning_budget_and_accepts_only_grounded_values(monkeypatch):
     from unittest.mock import AsyncMock
 
     from app.agent.local_llm import InterviewMetadataFallback, local_llm
@@ -92,15 +93,18 @@ async def test_pict_llm_fallback_accepts_only_values_with_exact_source_evidence(
         },
     )
 
-    class FakeResponse:
-        content = answer.model_dump_json()
-
     class FakeModel:
-        async def ainvoke(self, prompt):
-            return FakeResponse()
+        def with_structured_output(self, schema, *, method):
+            assert schema is InterviewMetadataFallback
+            assert method == "json_mode"
+            return self
 
-    def fake_model(*, reasoning=None):
-        assert reasoning is False
+        async def ainvoke(self, prompt):
+            return answer
+
+    def fake_model(*, reasoning=None, num_predict=512):
+        assert reasoning is True
+        assert num_predict == 2048
         return FakeModel()
 
     monkeypatch.setattr(settings, "local_llm_enabled", True)
