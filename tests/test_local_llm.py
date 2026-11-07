@@ -96,7 +96,7 @@ async def test_pict_llm_fallback_uses_reasoning_budget_and_accepts_only_grounded
     class FakeModel:
         def with_structured_output(self, schema, *, method):
             assert schema is InterviewMetadataFallback
-            assert method == "json_schema"
+            assert method == "json_mode"
             return self
 
         async def ainvoke(self, prompt):
@@ -174,7 +174,7 @@ async def test_metadata_fallback_retries_with_compact_source_after_empty_json(mo
     class FakeModel:
         def with_structured_output(self, schema, *, method):
             assert schema is InterviewMetadataFallback
-            assert method == "json_schema"
+            assert method == "json_mode"
             return self
 
         async def ainvoke(self, prompt):
