@@ -876,4 +876,4 @@ class PICTLiveClient:
         return profile
 
 
-
+live_client = PICTLiveClient()
