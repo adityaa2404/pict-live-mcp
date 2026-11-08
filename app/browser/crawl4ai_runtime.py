@@ -412,3 +412,6 @@ class Crawl4AIRuntime:
             client, self._http_client = self._http_client, None
             if client is not None:
                 await client.aclose()
+
+
+crawl4ai_runtime = Crawl4AIRuntime()
