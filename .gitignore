@@ -11,3 +11,4 @@ session.json
 # Local LangGraph checkpoints and evaluation output
 data/checkpoints/
 reports/*.json
+/reports

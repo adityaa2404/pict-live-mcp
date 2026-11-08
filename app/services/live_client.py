@@ -12,8 +12,10 @@ from app.browser.navigation import NavigationEngine
 from app.cache.manager import cache_manager
 from app.config.settings import settings
 from app.models.schemas import Interview, Profile
+from app.observability import runtime_metrics
 from app.parser.extractor import ExtractorEngine
 from app.services.search import SearchEngine
+from app.source_index import INDEX_SCHEMA_VERSION, SourceIndexQuery, SourceProjection, slugify, source_index
 from app.utils.logger import logger
 
 
@@ -38,8 +40,58 @@ class PICTLiveClient:
         self.last_discovery_report: dict = {}
         self.last_crawl_report: dict = {}
 
+    @staticmethod
+    def _page_cache_key(url: str) -> str:
+        return f"pict-live:page:v1:{hashlib.sha256(url.encode('utf-8')).hexdigest()}"
+
     async def _fetch(self, url: str) -> str:
-        return await NavigationEngine.fetch_page_html(url)
+        """Fetch page HTML, revalidating cached experience pages with HTTP validators."""
+        cache_key = self._page_cache_key(url)
+        cached_html = await cache_manager.get(cache_key)
+        request_headers: dict[str, str] = {}
+        is_experience = urlparse(url).path.startswith("/single/")
+
+        # Only durable PICT detail pages belong in the interview source registry.
+        # Directory, feed, sitemap, and profile pages must not pollute it.
+        registry = await source_index.get_registry(url) if is_experience else None
+        if is_experience and isinstance(cached_html, str) and cached_html:
+            if registry and registry.etag:
+                request_headers["If-None-Match"] = registry.etag
+            if registry and registry.last_modified:
+                request_headers["If-Modified-Since"] = registry.last_modified
+
+        response = await NavigationEngine.fetch_page_response(
+            url,
+            request_headers=request_headers,
+            not_modified_html=(
+                cached_html if isinstance(cached_html, str) and cached_html else None
+            ),
+        )
+        html = response.html
+
+        if is_experience:
+            await source_index.update_http_validators(
+                url,
+                etag=response.headers.get("etag"),
+                last_modified=response.headers.get("last-modified"),
+            )
+
+        await cache_manager.set(
+            cache_key,
+            html,
+            ttl=settings.page_cache_ttl_seconds,
+        )
+        return html
+
+    async def _fetch_cached(self, url: str) -> str:
+        """Use a TTL page cache only for non-forced, ordinary reads."""
+        cache_key = self._page_cache_key(url)
+        cached = await cache_manager.get(cache_key)
+        if isinstance(cached, str) and cached:
+            return cached
+        html = await self._fetch(url)
+        await cache_manager.set(cache_key, html, ttl=settings.page_cache_ttl_seconds)
+        return html
 
     @staticmethod
     def _validated_cached_interviews(cached: object) -> Optional[List[Interview]]:
@@ -236,15 +288,151 @@ class PICTLiveClient:
             "total_experience_urls": len(result),
             "urls_discovered": len(result),
         }
+        self.last_discovery_report["source_registry_urls"] = await source_index.observe_urls(
+            result,
+            source_id="pict-live",
+        )
         if result:
             await cache_manager.set(self.urls_key, result)
         return result
+
+    async def refresh_company_index(self, company: str, max_pages: int = 50) -> dict:
+        """Discover and index one company without launching a whole-site crawl.
+
+        This is the retrieval recovery path: a source-index miss may mean the
+        company has not been crawled yet, not that PICT has no experience.  It
+        uses the durable frontier, promotes the requested company's URLs, and
+        never fetches more than ``max_pages`` detail pages in one request.
+        """
+
+        requested = company.strip()
+        requested_slug = slugify(requested)
+        if not requested_slug:
+            return {"company": company, "reason": "empty_company", "pages_attempted": 0}
+
+        try:
+            companies_html = await self._fetch_cached(f"{self.base_url}/companies")
+        except Exception as exc:
+            return {
+                "company": requested,
+                "reason": "company_directory_unavailable",
+                "error": str(exc)[:500],
+                "pages_attempted": 0,
+            }
+
+        entries = ExtractorEngine.discover_company_entries(companies_html, self.base_url)
+        matches = [
+            entry for entry in entries
+            if (entry_slug := slugify(entry.get("company")))
+            and (entry_slug == requested_slug or entry_slug in requested_slug or requested_slug in entry_slug)
+        ]
+        if not matches:
+            return {
+                "company": requested,
+                "reason": "company_not_present_in_directory",
+                "pages_attempted": 0,
+                "directory_companies_checked": len(entries),
+            }
+
+        semaphore = asyncio.Semaphore(max(1, settings.max_concurrent_tabs))
+
+        async def discover_entry(entry: dict) -> list[str]:
+            async with semaphore:
+                try:
+                    html = await self._fetch_cached(entry["url"])
+                    return ExtractorEngine.discover_experience_urls(html, self.base_url)
+                except Exception as exc:
+                    logger.warning("Targeted company discovery failed for {}: {}", entry["url"], exc)
+                    return []
+
+        url_lists = await asyncio.gather(*(discover_entry(entry) for entry in matches))
+        urls = sorted({url for url_list in url_lists for url in url_list})
+        await source_index.observe_urls(urls, source_id="pict-live")
+        if not urls:
+            return {
+                "company": requested,
+                "matched_companies": [entry["company"] for entry in matches],
+                "reason": "no_experience_links_on_company_page",
+                "pages_attempted": 0,
+            }
+
+        from app.crawl_frontier import crawl_frontier
+
+        # Targeted recovery should respect freshness. Do not pass requested
+        # company to should_revisit: that override intentionally forces a
+        # revisit in the full refresh path.
+        revisit_urls: list[str] = []
+        fresh_urls = 0
+        for url in urls:
+            should_revisit, _reason = await source_index.should_revisit(url)
+            if should_revisit:
+                revisit_urls.append(url)
+            else:
+                fresh_urls += 1
+
+        if not revisit_urls:
+            return {
+                "company": requested,
+                "matched_companies": [entry["company"] for entry in matches],
+                "urls_discovered": len(urls),
+                "urls_eligible": 0,
+                "urls_skipped_fresh": fresh_urls,
+                "pages_attempted": 0,
+                "records_indexed": 0,
+                "source_index": {"created": 0, "updated": 0, "unchanged": 0},
+                "search_index_synchronized": None,
+                "reason": "all_sources_fresh",
+                "requeued": 0,
+            }
+
+        for url in revisit_urls:
+            await crawl_frontier.enqueue(
+                url,
+                await source_index.crawl_priority(url, requested),
+            )
+        page_limit = max(1, min(int(max_pages), settings.pict_agent_max_pages, len(revisit_urls)))
+        claims = await crawl_frontier.claim_urls(revisit_urls, page_limit)
+        target_urls = [claim.url for claim in claims]
+
+        async def load(url: str) -> Optional[Interview]:
+            async with semaphore:
+                try:
+                    html = await self._fetch_cached(url)
+                    return ExtractorEngine.parse_interview_page(html, url)
+                except Exception as exc:
+                    logger.warning("Targeted company page failed for {}: {}", url, exc)
+                    return None
+
+        parsed = await asyncio.gather(*(load(url) for url in target_urls))
+        interviews = [item for item in parsed if item is not None]
+        completed = [item.source_url for item in interviews]
+        await crawl_frontier.complete(completed)
+        retry = [url for url in target_urls if url not in set(completed)]
+        if retry:
+            await crawl_frontier.defer(retry, priority=850)
+        index_counts = await source_index.index_interviews(interviews, source_id="pict-live")
+        search_index_synchronized = (
+            await source_index.wait_for_search_indexing() if interviews else None
+        )
+        return {
+            "company": requested,
+            "matched_companies": [entry["company"] for entry in matches],
+            "urls_discovered": len(urls),
+            "urls_eligible": len(revisit_urls),
+            "urls_skipped_fresh": fresh_urls,
+            "pages_attempted": len(target_urls),
+            "records_indexed": len(interviews),
+            "source_index": index_counts,
+            "search_index_synchronized": search_index_synchronized,
+            "requeued": len(retry),
+        }
 
     async def agentic_refresh(
         self,
         max_pages: Optional[int] = None,
         run_id: Optional[str] = None,
         resume: bool = False,
+        priority_company: Optional[str] = None,
     ) -> List[Interview]:
         """Run/resume the checkpointed LangGraph crawl for a full PICT refresh."""
         from app.agent.checkpointing import checkpoint_config, open_sqlite_checkpointer
@@ -269,6 +457,7 @@ class PICTLiveClient:
         )
 
         async with self._crawl_lock:
+            runtime_metrics.started()
             async with open_sqlite_checkpointer(settings.langgraph_checkpoint_db) as saver:
                 graph = build_pict_live_graph(checkpointer=saver)
                 if resume:
@@ -297,6 +486,8 @@ class PICTLiveClient:
                             "coverage_report": {},
                             "page_latencies_ms": [],
                             "discovery_report": {},
+                            "frontier_claimed_urls": [],
+                            "priority_company": priority_company.strip() if priority_company else None,
                         },
                         config=config,
                     )
@@ -309,11 +500,23 @@ class PICTLiveClient:
                 except Exception as exc:
                     logger.warning(f"Agentic crawl returned an invalid record: {exc}")
             interviews = list(records_by_url.values())
+            index_counts = await source_index.index_interviews(
+                interviews,
+                source_id="pict-live",
+            )
 
             cached = self._validated_cached_interviews(
                 await cache_manager.get(self.data_key)
             )
             report = dict(state.get("coverage_report", {}))
+            from app.crawl_frontier import crawl_frontier
+
+            completed_urls = [item.source_url for item in interviews]
+            claimed_urls = state.get("frontier_claimed_urls", [])
+            await crawl_frontier.complete(completed_urls)
+            retry_urls = [url for url in claimed_urls if url not in set(completed_urls)]
+            if retry_urls:
+                await crawl_frontier.defer(retry_urls)
             fetch_failed_urls = state.get("fetch_failed_urls", [])
             unresolved_parse = [
                 url for url in state.get("parse_rejected_urls", [])
@@ -363,9 +566,13 @@ class PICTLiveClient:
                 "llm_fallback_failed_urls": state.get("fallback_failed_urls", []),
                 "records_parsed": len(interviews),
                 "records_returned": len(returned),
+                "source_index": index_counts,
+                "frontier_claimed": len(claimed_urls),
+                "frontier_requeued": len(retry_urls),
                 "cache_action": cache_action,
                 "resumed": resume,
             }
+            runtime_metrics.completed(self.last_crawl_report)
             logger.info(
                 "PICT Live agentic crawl {} completed with {} records and {} coverage gaps.",
                 selected_run_id,
@@ -378,18 +585,26 @@ class PICTLiveClient:
         return await self.agentic_refresh(run_id=run_id, resume=True)
 
     async def get_all_interviews(self, force_refresh: bool = False) -> List[Interview]:
-        cached = self._validated_cached_interviews(
-            await cache_manager.get(self.data_key)
-        )
+        cached_value, cached_is_stale = await cache_manager.get_with_stale(self.data_key)
+        cached = self._validated_cached_interviews(cached_value)
         if not force_refresh and cached is not None:
+            self.last_crawl_report = {
+                "records_returned": len(cached),
+                "cache_action": "stale_cache_served" if cached_is_stale else "fresh_cache_served",
+                "stale": cached_is_stale,
+            }
             return cached
 
         async with self._crawl_lock:
             # Re-check inside the lock so concurrent first requests share one crawl.
-            cached = self._validated_cached_interviews(
-                await cache_manager.get(self.data_key)
-            )
+            cached_value, cached_is_stale = await cache_manager.get_with_stale(self.data_key)
+            cached = self._validated_cached_interviews(cached_value)
             if not force_refresh and cached is not None:
+                self.last_crawl_report = {
+                    "records_returned": len(cached),
+                    "cache_action": "stale_cache_served" if cached_is_stale else "fresh_cache_served",
+                    "stale": cached_is_stale,
+                }
                 return cached
 
             urls = await self.discover_urls(force_refresh=force_refresh)
@@ -431,7 +646,7 @@ class PICTLiveClient:
                 nonlocal fetch_failures, parse_failures
                 async with semaphore:
                     try:
-                        html = await self._fetch(url)
+                        html = await (self._fetch(url) if force_refresh else self._fetch_cached(url))
                     except Exception as exc:
                         fetch_failures += 1
                         fetch_failed_urls.append(url)
@@ -517,11 +732,62 @@ class PICTLiveClient:
                     return cached
 
             self.last_crawl_report["records_returned"] = len(interviews)
+            self.last_crawl_report["source_index"] = await source_index.index_interviews(
+                interviews,
+                source_id="pict-live",
+            )
             logger.info(
                 f"Loaded {len(interviews)} live PICT experiences "
                 f"from {len(urls)} discovered URLs."
             )
             return interviews
+
+    async def load_indexed_projections(
+        self, projections: list[SourceProjection]
+    ) -> List[Interview]:
+        """Fetch full pages only for already-matched source-index projections."""
+        if not projections:
+            return []
+
+        semaphore = asyncio.Semaphore(max(1, settings.max_concurrent_tabs))
+
+        async def load(projection: SourceProjection) -> Optional[Interview]:
+            async with semaphore:
+                try:
+                    html = await self._fetch_cached(projection.source_url)
+                    item = ExtractorEngine.parse_interview_page(html, projection.source_url)
+                    if item is None:
+                        logger.warning(
+                            "Indexed source no longer parses as an interview: {}",
+                            projection.source_url,
+                        )
+                    return item
+                except Exception as exc:
+                    logger.warning(
+                        "Indexed source fetch failed for {}: {}",
+                        projection.source_url,
+                        exc,
+                    )
+                    return None
+
+        parsed = await asyncio.gather(*(load(projection) for projection in projections))
+        interviews = [item for item in parsed if item is not None]
+
+        # Older projection documents predate author/date/interview-ID metadata.
+        # Re-index successful upgrades so subsequent lookups stay index-first.
+        legacy_interviews = [
+            item
+            for projection, item in zip(projections, parsed)
+            if item is not None and projection.schema_version < INDEX_SCHEMA_VERSION
+        ]
+        if legacy_interviews:
+            await source_index.index_interviews(
+                legacy_interviews,
+                source_id="pict-live",
+            )
+            await source_index.wait_for_search_indexing()
+
+        return interviews
 
     async def find_interviews(
         self, company: Optional[str] = None, role: Optional[str] = None
@@ -531,9 +797,26 @@ class PICTLiveClient:
         if role is not None and not role.strip():
             return []
 
-        interviews = await self.get_all_interviews()
+        interviews: List[Interview]
         if company:
-            interviews = SearchEngine(interviews).search_by_company(company)
+            projections = await source_index.search(
+                SourceIndexQuery(company_slug=company, limit=100)
+            )
+            if not projections:
+                await self.refresh_company_index(company)
+                projections = await source_index.search(
+                    SourceIndexQuery(company_slug=company, limit=100)
+                )
+            if projections:
+                interviews = await self.load_indexed_projections(projections)
+            else:
+                # Preserve compatibility for callers that have just performed
+                # a non-agentic crawl in this process.  Do not initiate a
+                # whole-site crawl merely because the durable index is empty.
+                cached = self._validated_cached_interviews(await cache_manager.get(self.data_key))
+                interviews = SearchEngine(cached).search_by_company(company) if cached else []
+        else:
+            interviews = await self.get_all_interviews()
         if role:
             needle = role.strip().casefold()
             interviews = [x for x in interviews if x.role and needle in x.role.casefold()]

@@ -34,6 +34,8 @@ class PICTLiveCrawlState(TypedDict, total=False):
     coverage_report: dict[str, Any]
     page_latencies_ms: list[float]
     discovery_report: dict[str, Any]
+    frontier_claimed_urls: list[str]
+    priority_company: str | None
 
 
 def _same_host(url: str, base_url: str) -> bool:
@@ -45,7 +47,9 @@ def _same_host(url: str, base_url: str) -> bool:
 
 
 async def discover(state: PICTLiveCrawlState) -> dict[str, Any]:
+    from app.crawl_frontier import crawl_frontier
     from app.services.live_client import live_client
+    from app.source_index import source_index
 
     urls = await live_client.discover_urls(force_refresh=True)
     max_pages = max(1, min(int(state.get("max_pages", 1000)), settings.pict_agent_max_pages))
@@ -57,8 +61,22 @@ async def discover(state: PICTLiveCrawlState) -> dict[str, Any]:
         seen.add(url)
         allowed.append(url)
 
+    requested_company = state.get("priority_company")
+    scheduled = []
+    for url in allowed:
+        revisit, _reason = await source_index.should_revisit(url, requested_company=requested_company)
+        if not revisit:
+            continue
+        scheduled.append(url)
+        await crawl_frontier.enqueue(
+            url,
+            await source_index.crawl_priority(url, requested_company=requested_company),
+        )
+    claims = await crawl_frontier.claim_urls(scheduled, max_pages)
+    selected_urls = [claim.url for claim in claims]
+
     return {
-        "urls": allowed[:max_pages],
+        "urls": selected_urls,
         "cursor": 0,
         "records": [],
         "fetch_failed_urls": [],
@@ -72,10 +90,12 @@ async def discover(state: PICTLiveCrawlState) -> dict[str, Any]:
         "fallback_failure_details": [],
         "company_coverage": live_client.last_discovery_report.get("company_coverage", []),
         "coverage_retry_count": 0,
-        "discovery_truncated": len(allowed) > max_pages,
+        "discovery_truncated": len(scheduled) > len(selected_urls),
         "discovery_report": live_client.last_discovery_report,
         "page_latencies_ms": [],
         "max_pages": max_pages,
+        "frontier_claimed_urls": selected_urls,
+        "priority_company": requested_company,
     }
 
 
@@ -274,6 +294,8 @@ async def llm_fallback(state: PICTLiveCrawlState) -> dict[str, Any]:
 
 
 async def check_coverage(state: PICTLiveCrawlState) -> dict[str, Any]:
+    from app.source_index import source_index
+
     records = state.get("records", [])
     record_sources = {
         str(record.get("source_url", "")).rstrip("/")
@@ -299,7 +321,15 @@ async def check_coverage(state: PICTLiveCrawlState) -> dict[str, Any]:
             if url
         }
         all_discovered_urls.update(discovered_urls)
-        parsed_urls = discovered_urls & record_sources
+        # A bounded refresh processes only a frontier slice.  Previously
+        # parsed, still-fresh sources are coverage too; otherwise each small
+        # run incorrectly reports the rest of the persistent index as gaps.
+        indexed_urls = set()
+        for url in discovered_urls - record_sources:
+            registry = await source_index.get_registry(url)
+            if registry and registry.extraction_status in {"parsed", "recovered"}:
+                indexed_urls.add(url)
+        parsed_urls = (discovered_urls & record_sources) | indexed_urls
         all_parsed_company_urls.update(parsed_urls)
 
         discovered = len(discovered_urls) if discovered_urls else int(
@@ -307,7 +337,7 @@ async def check_coverage(state: PICTLiveCrawlState) -> dict[str, Any]:
         )
         parsed = len(parsed_urls) if discovered_urls else min(matching_count, discovered)
         unparsed = max(0, discovered - parsed)
-        missing_parse_urls = sorted(discovered_urls - record_sources)
+        missing_parse_urls = sorted(discovered_urls - parsed_urls)
         missing_discovery = max(0, expected - discovered)
 
         company_rows.append(

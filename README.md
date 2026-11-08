@@ -30,9 +30,10 @@ The server:
 1. Starts a Python FastMCP server over stdio.
 2. Discovers public interview URLs from the pict.live sitemap, home/feed pages,
    and company directory pages.
-3. Opens allowed pict.live pages through the shared Crawl4AI Chromium runtime.
+3. Fetches static pages over HTTP first, subject to robots.txt and per-host
+   request spacing; uses shared Crawl4AI Chromium for JavaScript-dependent pages.
 4. Extracts interview, round, question, profile, and comment fields from the
-   rendered HTML.
+   returned HTML.
 5. Validates the extracted records with Pydantic models.
 6. Caches the live index using Redis when available, with an in-memory TTL
    fallback.
@@ -101,7 +102,8 @@ flowchart TD
 |---|---|---|---|
 | MCP runtime | Python | 3.12 container and CI target | Runs the server process |
 | MCP framework | FastMCP | 2.x | Registers tools and serves stdio MCP |
-| Browser automation | Crawl4AI AsyncWebCrawler + Chromium | 0.9.5 or newer | Renders public pages for all sources |
+| HTTP fetch | HTTPX | 0.27 or newer | Fetches server-rendered HTML before browser fallback |
+| Browser automation | Crawl4AI AsyncWebCrawler + Chromium | 0.9.5 or newer | Renders JavaScript-dependent public pages |
 | HTML parsing | BeautifulSoup and lxml | 4.12 and 5.x or newer | Discovers URLs and extracts fields |
 | Data validation | Pydantic | 2.10 or newer | Validates interview and result models |
 | Search | rank-bm25 | 0.2 or newer | Ranks keyword searches |
@@ -123,9 +125,12 @@ The live crawl is implemented in
   additional experience pages.
 - Only same-host URLs are allowed. Navigation outside the configured
   pict.live host is rejected.
-- `NavigationEngine` uses the shared Crawl4AI runtime with bounded browser
-  concurrency, page-specific readiness, retries transient navigation failures,
-  and returns rendered HTML.
+- `CrawlPolicy` checks robots.txt, applies a descriptive User-Agent, serializes
+  requests per host, and observes Crawl-delay, Request-rate, and Retry-After.
+- The shared runtime tries static HTTP responses first and uses Crawl4AI/Chromium
+  when a response is a JavaScript shell or the HTTP transport is unavailable.
+- PICT interview-detail pages retain ETag and Last-Modified validators in the
+  durable source registry; conditional requests can reuse cached HTML on HTTP 304.
 - `ExtractorEngine` parses the HTML with BeautifulSoup and lxml.
 - Extracted values are validated as `Interview`, `RoundDetail`, `Profile`,
   and `Comment` models in
@@ -143,6 +148,40 @@ local development; without it, the in-memory fallback is used.
 The crawler uses bounded concurrency and caching to avoid repeatedly fetching
 the same public pages. It is not a mirror or a permanent archive of pict.live.
 
+### Persistent source index and frontier
+
+The optional persistent source index stores canonical source URLs, freshness,
+extraction status, content fingerprints, and compact searchable projections.
+It does not retain permanent copies of page HTML. Configure `INDEX_REDIS_URL`
+with a dedicated, eviction-disabled Upstash/Redis database to share this index
+across MCP processes. Without it, local development uses an in-process
+fallback.
+
+The agentic crawler places discovered URLs into a separate priority frontier.
+Configure `CRAWL_REDIS_URL` to a dedicated Redis/Upstash database with
+eviction disabled: pending URLs and active processing leases must not be
+evicted like cache entries. Configure `CACHE_REDIS_URL` separately to the
+evictable database used for HTML and query-result TTL data. The cache no
+longer silently reuses the frontier database when `CACHE_REDIS_URL` is
+unset; without an explicit cache URL it uses the local Redis host/database
+settings or its in-memory fallback.
+
+Unknown and previously unparsed URLs are prioritized; `refresh_live_data`
+can also receive `priority_company` to prioritize that company's indexed
+URLs. Use `search_source_index` for compact persistent-projection search.
+When an explicitly filtered company is absent from the index, the server
+verifies it against PICT's directory, performs a bounded freshness-aware
+targeted crawl, synchronizes Upstash Search when enabled, and retries before
+returning no results. Use `source_index_status` to inspect index, frontier,
+and cache backend connectivity and durability mode.
+
+The original candidate, role, technology, keyword, company-analytics, and
+interview-ID tools now query compact source projections first. Full experience
+pages are fetched only for the selected records that require round details,
+questions, or comments. Existing v1 projections are upgraded with author,
+date, and interview-ID metadata the first time a metadata-dependent tool is
+used; successfully upgraded records are written back as v2 projections.
+
 ## Exposed MCP tools
 
 The server exposes the original 16 PICT Live tools plus agentic crawl,
@@ -151,7 +190,10 @@ resume, inventory, and inspection tools through
 
 | Tool | Arguments | Description |
 |---|---|---|
-| `refresh_live_data` | None | Force a fresh crawl and return the number of loaded experiences. |
+| `refresh_live_data` | `max_pages`, `run_id`, `priority_company` optional | Run a prioritized fresh crawl and return diagnostics. |
+| `search_source_index` | `query`, filters optional | Search compact persistent source projections; recover a missing company with a bounded targeted crawl. |
+| `source_index_status` | None | Report source-index and crawl-frontier backend status. |
+| `source_index_reconcile` | None | Repair derived URL, company, interview-ID, and registry mappings from durable page projections. |
 | `search_company` | `company` | Find current experiences for a company using exact, partial, or close matching. |
 | `get_candidate_interviews` | `candidate_name` | Find experiences authored by a candidate. |
 | `get_company_questions_by_topic` | `company`, `topic` | Return source questions matching a company and topic. |
@@ -186,7 +228,8 @@ resume, inventory, and inspection tools through
 - Crawl4AI 0.9.5 or newer (Chromium setup via `crawl4ai-setup`)
 - Ollama is optional for deterministic crawling and required for local-model fallback/QA
 - Redis 7 or newer is optional
-- SQLite is used for durable LangGraph checkpoints
+- SQLite stores LangGraph checkpoints locally; persist its data directory
+  across restarts, and use shared checkpoint storage for multi-instance deployments
 - An MCP-compatible client
 
 ## Local setup on Windows
@@ -274,6 +317,14 @@ See [`.env.example`](./.env.example):
 | `REDIS_DB` | `0` | Redis database number. |
 | `CACHE_TTL_SECONDS` | `900` | TTL for a complete live index. |
 | `REDIS_RETRY_SECONDS` | `10` | Delay before retrying unavailable Redis. |
+| `INDEX_REDIS_URL` | unset | Dedicated durable source-index Redis/Upstash URL. |
+| `INDEX_KEY_PREFIX` | `pict-index:v1` | Namespace for source registry and page projections. |
+| `INDEX_SEARCH_NAME` | `pict_source_pages_v1` | Reserved Upstash Search index name. |
+| `INDEX_SEARCH_ENABLED` | `false` | Enables provider-specific Upstash Search setup when deployed. |
+| `CRAWL_REDIS_URL` | unset | Dedicated non-evicting Redis/Upstash database for the shared crawl frontier and leases. |
+| `CACHE_REDIS_URL` | unset | Separate evictable Redis/Upstash database for HTML and query-result TTL caches. |
+| `CRAWL_KEY_PREFIX` | `pict-crawl:v1` | Namespace for frontier and URL leases. |
+| `CRAWL_LEASE_SECONDS` | `300` | Lease duration for a claimed crawl URL. |
 | `LOG_LEVEL` | `INFO` | Application log level. |
 
 ## Testing
@@ -285,6 +336,22 @@ python -m pytest tests/ -v
 The CI workflow also compiles the source, checks dependencies, and runs the
 test suite. See [`.github/workflows/ci.yml`](./.github/workflows/ci.yml).
 
+## Operations
+
+Use `source_index_status` to inspect cache, source-index, frontier, runtime,
+and most-recent-crawl state from an MCP client. A completed crawl is only
+considered complete when its report has no fetch/parse/coverage gaps and was
+not truncated. Run the offline parser regression before changing extraction:
+
+```powershell
+python scripts/evaluate_live_crawls.py --offline-only --pict-html-zip reports/pict-rejected-html.zip
+```
+
+For production, set dedicated `INDEX_REDIS_URL` and `CRAWL_REDIS_URL` values,
+keep eviction disabled for the index database, retain HTML only through its
+TTL cache, and alert on a false crawl `complete` value or a declining parse
+yield.
+
 ## Project structure
 
 ```text
@@ -294,7 +361,7 @@ app/services/live_client.py     Live discovery, crawling, and profile access
 app/services/search.py          Company, role, topic, candidate, and BM25 search
 app/services/compare.py         Statistics and company comparison
 app/services/summarizer.py      Deterministic source-grounded summaries
-app/browser/                    Shared Crawl4AI runtime and navigation controls
+app/browser/                    HTTP-first fetch, robots policy, and shared Chromium runtime
 app/parser/extractor.py         HTML discovery and extraction
 app/cache/manager.py            Redis-first cache with memory fallback
 app/models/schemas.py           Pydantic source/result models
@@ -493,3 +560,91 @@ replay and parser regression fixtures are suitable for CI.
   Placed-27 crawl enrichment remains disabled by default.
 - Existing Redis/in-memory TTL caching avoids repeating a crawl for ordinary search calls.
 
+
+
+## Crawl policy, security and index maintenance
+
+### Responsible fetching
+
+PICT Live and Placed-27 page requests use one shared policy layer. It sends the
+configured descriptive User-Agent, retrieves and caches robots.txt, and refuses
+paths disallowed for this crawler. A robots.txt 404/410 is treated as no published
+rules; access-denied, server-error, and unreadable robots responses fail closed.
+
+Request starts to the same host are spaced within each MCP process while
+allowing bounded in-flight requests to overlap. The policy respects robots
+Crawl-delay and Request-rate directives, applies
+CRAWL_MIN_HOST_DELAY_SECONDS, and defers the host after Retry-After responses.
+Retry-After delta-seconds and HTTP dates are supported. This limiter is
+process-local, so deployments with multiple replicas should keep aggregate
+replica count and crawl concurrency conservative.
+
+### HTTP-first fetching and validators
+
+The shared runtime first requests a static HTTP response. It uses the shared
+Crawl4AI/Chromium runtime when a page is only a JavaScript shell or the HTTP
+transport is unavailable. Both paths use the same robots and per-host policy.
+Redirects are limited to the requested origin.
+
+The PICT source registry retains ETag and Last-Modified validators for
+experience-detail URLs only. When a cached HTML body is available, conditional
+requests can reuse it after HTTP 304. Otherwise the full response is cached and
+the validators are updated. Discovery, profile, feed, company-directory, and
+sitemap pages do not create interview source-registry entries.
+
+### Untrusted external content
+
+Scraped HTML, Markdown, table cells, JSON-LD, and page text are untrusted
+evidence. Local-model prompts serialize this content as JSON data and explicitly
+instruct the model not to follow commands or policy overrides embedded in a
+page. The local model is not connected to browser, shell, or network tools.
+Evidence checks remain in place for extracted facts and interview metadata.
+Prompt wording is a defense-in-depth boundary, not a formal sandbox.
+
+### Derived-index reconciliation
+
+The durable source page projections and page-key membership are authoritative.
+Company membership, interview-ID reverse mappings, URL aliases, and extracted
+registry summaries are derived structures. The source_index_reconcile MCP tool
+repairs these structures from the durable projections, removes dangling page
+keys, invalidates query-generation caches when changes are made, and waits for
+Upstash Search indexing when that feature is enabled.
+
+Run reconciliation after a reported partial index write or as an operator
+maintenance action. It scans the durable projection set, so run it as a
+maintenance operation rather than on every search request.
+
+### Real Redis integration tests
+
+CI starts an ephemeral Redis 7 service and runs integration tests against it.
+The tests cover persistence across distinct SourceIndex/CrawlFrontier clients,
+interview-ID and company membership consistency, source-index reconciliation,
+atomic frontier claims, and expired-lease recovery.
+
+For local execution, start Redis and set:
+
+```powershell
+$env:TEST_REDIS_URL = "redis://localhost:6379/15"
+python -m pytest -q
+```
+
+When TEST_REDIS_URL is not set, the real-Redis integration tests are skipped;
+the ordinary mocked/unit tests still run.
+
+
+### Crawl configuration reference
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `CRAWL_USER_AGENT` | `PICTLiveMCPBot/1.0` | Identifies the crawler to source hosts. |
+| `CRAWL_MIN_HOST_DELAY_SECONDS` | `0.5` | Minimum request spacing per host in one process. |
+| `CRAWL_ROBOTS_CACHE_SECONDS` | `86400` | Robots-policy cache lifetime. |
+| `CRAWL_HTTP_FIRST_ENABLED` | `true` | Try ordinary HTTP before Chromium. |
+| `CRAWL_MAX_RETRIES` | `3` | Retries for transient HTTP status responses. |
+| `CRAWL_RETRY_BACKOFF_SECONDS` | `0.5` | Exponential backoff base. |
+| `CRAWL_RETRY_MAX_DELAY_SECONDS` | `30` | Maximum locally generated backoff; does not shorten Retry-After. |
+| `CRAWL_STATIC_MIN_TEXT_CHARS` | `80` | Visible text needed before treating a static HTML response as useful. |
+
+The host delay and robots cache are process-local. Use conservative concurrency
+when running multiple MCP server replicas; the current implementation does not
+coordinate rate limits across separate processes.
