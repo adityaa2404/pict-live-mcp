@@ -127,6 +127,8 @@ class SourceRegistryEntry(BaseModel):
     last_checked_at: Optional[str] = None
     last_changed_at: Optional[str] = None
     content_hash: Optional[str] = None
+    etag: Optional[str] = None
+    last_modified: Optional[str] = None
     extraction_status: Literal["discovered", "parsed", "recovered", "rejected", "fetch_failed"] = "discovered"
     parser_version: Optional[str] = None
 
@@ -516,6 +518,36 @@ class SourceIndex:
                 logger.warning("Source-registry read failed ({}); using local fallback.", exc)
         return self._registry.get(canonical_url)
 
+    async def update_http_validators(
+        self,
+        url: str,
+        *,
+        etag: Optional[str] = None,
+        last_modified: Optional[str] = None,
+    ) -> None:
+        """Persist HTTP validators without changing extraction/freshness status."""
+        canonical_url = canonicalize_url(url)
+        existing = await self.get_registry(canonical_url)
+        now = utc_now()
+        entry = SourceRegistryEntry(
+            source_id=existing.source_id if existing else "pict-live",
+            canonical_url=canonical_url,
+            page_type=existing.page_type if existing else "interview",
+            first_seen_at=existing.first_seen_at if existing else now,
+            last_seen_at=existing.last_seen_at if existing else now,
+            last_checked_at=existing.last_checked_at if existing else None,
+            last_changed_at=existing.last_changed_at if existing else None,
+            content_hash=existing.content_hash if existing else None,
+            etag=etag if etag is not None else (existing.etag if existing else None),
+            last_modified=(
+                last_modified if last_modified is not None
+                else (existing.last_modified if existing else None)
+            ),
+            extraction_status=existing.extraction_status if existing else "discovered",
+            parser_version=existing.parser_version if existing else None,
+        )
+        await self._save_registry(entry)
+
     async def _save_registry(self, entry: SourceRegistryEntry) -> None:
         canonical_url = entry.canonical_url
         self._registry[canonical_url] = entry
@@ -554,6 +586,8 @@ class SourceIndex:
                 last_checked_at=existing.last_checked_at if existing else None,
                 last_changed_at=existing.last_changed_at if existing else None,
                 content_hash=existing.content_hash if existing else None,
+                etag=existing.etag if existing else None,
+                last_modified=existing.last_modified if existing else None,
                 extraction_status=existing.extraction_status if existing else "discovered",
                 parser_version=existing.parser_version if existing else None,
             )
@@ -573,6 +607,17 @@ class SourceIndex:
         else:
             status = "updated"
 
+        if existing is not None:
+            if existing.interview_id and existing.interview_id != projection.interview_id:
+                if self._interview_id_urls.get(existing.interview_id) == canonical_url:
+                    self._interview_id_urls.pop(existing.interview_id, None)
+            if existing.company_slug and existing.company_slug != projection.company_slug:
+                members = self._company_members.get(existing.company_slug)
+                if members is not None:
+                    members.discard(canonical_url)
+                    if not members:
+                        self._company_members.pop(existing.company_slug, None)
+
         self._memory[canonical_url] = projection
         if projection.interview_id:
             self._interview_id_urls[projection.interview_id] = canonical_url
@@ -585,16 +630,26 @@ class SourceIndex:
                 await self._ensure_upstash_search(client)
                 key = self._key("url", self._url_hash(canonical_url))
                 payload = projection.model_dump_json()
-                # Pipelining makes document and company membership visible with
-                # one network round-trip. Neither key is assigned a TTL.
+                # The page document is the source of truth. The URL map,
+                # company membership, and interview-ID map are derived indexes.
                 async with client.pipeline(transaction=True) as pipe:
                     pipe.set(key, payload)
                     pipe.set(self._key("page", self._url_hash(canonical_url)), payload)
-                    if projection.interview_id:
-                        pipe.set(self._interview_id_key(projection.interview_id), canonical_url)
                     pipe.sadd(self._key("page-keys"), self._url_hash(canonical_url))
+                    if existing is not None:
+                        if existing.company_slug and existing.company_slug != projection.company_slug:
+                            pipe.srem(self._key("company", existing.company_slug), canonical_url)
+                        if existing.interview_id and existing.interview_id != projection.interview_id:
+                            old_id_hash = hashlib.sha256(existing.interview_id.encode("utf-8")).hexdigest()
+                            pipe.delete(self._interview_id_key(existing.interview_id))
+                            pipe.srem(self._key("interview-id-keys"), old_id_hash)
                     if projection.company_slug:
                         pipe.sadd(self._key("company", projection.company_slug), canonical_url)
+                        pipe.sadd(self._key("company-keys"), projection.company_slug)
+                    if projection.interview_id:
+                        new_id_hash = hashlib.sha256(projection.interview_id.encode("utf-8")).hexdigest()
+                        pipe.set(self._interview_id_key(projection.interview_id), canonical_url)
+                        pipe.sadd(self._key("interview-id-keys"), new_id_hash)
                     await pipe.execute()
             except Exception as exc:
                 logger.warning("Source-index write failed ({}); retained local projection.", exc)
@@ -615,6 +670,8 @@ class SourceIndex:
                 last_checked_at=projection.last_checked_at,
                 last_changed_at=projection.last_changed_at,
                 content_hash=projection.content_hash,
+                etag=prior_registry.etag if prior_registry else None,
+                last_modified=prior_registry.last_modified if prior_registry else None,
                 extraction_status=("recovered" if projection.extraction_method != "deterministic_parser" else "parsed"),
                 parser_version=projection.parser_version,
             )
@@ -769,6 +826,186 @@ class SourceIndex:
             "upstash_search_enabled": settings.index_search_enabled,
             "upstash_search_available": self._upstash_search_available,
             "local_projection_count": len(self._memory),
+        }
+
+    async def reconcile(self) -> dict[str, object]:
+        """Repair secondary Redis indexes from the durable page projections.
+
+        The page:* documents plus page-keys set are authoritative. Company
+        membership, interview-ID reverse mappings, URL aliases, and registry
+        status are rebuilt or corrected from those projections.
+        """
+        client = await self._redis()
+        if client is None:
+            return {
+                "backend": "memory",
+                "reconciled": False,
+                "reason": "persistent_index_unavailable",
+                "local_projection_count": len(self._memory),
+            }
+
+        hashes = sorted(await client.smembers(self._key("page-keys")))
+        page_keys = [self._key("page", value) for value in hashes]
+        raw_pages = await client.mget(page_keys) if page_keys else []
+        projections: list[SourceProjection] = []
+        invalid_page_hashes: list[str] = []
+        for digest, raw in zip(hashes, raw_pages):
+            if raw is None:
+                missing_page_hashes.append(str(digest))
+                continue
+            try:
+                projections.append(SourceProjection.model_validate_json(raw))
+            except Exception as exc:
+                invalid_page_hashes.append(str(digest))
+                logger.warning("Removing invalid source projection {} during reconciliation: {}", digest, exc)
+
+        expected_companies: dict[str, set[str]] = {}
+        expected_ids: dict[str, str] = {}
+        expected_registries: dict[str, SourceRegistryEntry] = {}
+        repaired_url_mappings = 0
+        repaired_registry_entries = 0
+
+        async with client.pipeline(transaction=True) as pipe:
+            for digest in [*missing_page_hashes, *invalid_page_hashes]:
+                pipe.srem(self._key("page-keys"), digest)
+                pipe.delete(self._key("page", digest))
+
+            for projection in projections:
+                canonical_url = canonicalize_url(projection.canonical_url)
+                url_key = self._key("url", self._url_hash(canonical_url))
+                expected_payload = projection.model_dump_json()
+                current_payload = await client.get(url_key)
+                if current_payload != expected_payload:
+                    pipe.set(url_key, expected_payload)
+                    repaired_url_mappings += 1
+
+                if projection.company_slug:
+                    expected_companies.setdefault(projection.company_slug, set()).add(canonical_url)
+
+                if projection.interview_id:
+                    id_hash = hashlib.sha256(projection.interview_id.encode("utf-8")).hexdigest()
+                    expected_ids[id_hash] = canonical_url
+                    current_url = await client.get(self._interview_id_key(projection.interview_id))
+                    if current_url != canonical_url:
+                        pipe.set(self._interview_id_key(projection.interview_id), canonical_url)
+
+                registry_key = self._key("registry", self._url_hash(canonical_url))
+                current_registry_raw = await client.get(registry_key)
+                try:
+                    current_registry = (
+                        SourceRegistryEntry.model_validate_json(current_registry_raw)
+                        if current_registry_raw else None
+                    )
+                except Exception:
+                    current_registry = None
+                expected_registry = SourceRegistryEntry(
+                    source_id=projection.source_id,
+                    canonical_url=canonical_url,
+                    first_seen_at=(
+                        current_registry.first_seen_at
+                        if current_registry else projection.last_seen_at
+                    ),
+                    last_seen_at=projection.last_seen_at,
+                    last_checked_at=projection.last_checked_at,
+                    last_changed_at=projection.last_changed_at,
+                    content_hash=projection.content_hash,
+                    etag=current_registry.etag if current_registry else None,
+                    last_modified=current_registry.last_modified if current_registry else None,
+                    extraction_status=(
+                        "recovered"
+                        if projection.extraction_method != "deterministic_parser"
+                        else "parsed"
+                    ),
+                    parser_version=projection.parser_version,
+                )
+                expected_registries[canonical_url] = expected_registry
+                if current_registry != expected_registry:
+                    pipe.set(registry_key, expected_registry.model_dump_json())
+                    repaired_registry_entries += 1
+
+            # Repair company membership in both directions. company-keys lets
+            # this repair remove stale memberships left by interrupted writes.
+            actual_company_keys = {
+                str(value) for value in await client.smembers(self._key("company-keys"))
+            }
+            company_slugs = actual_company_keys | set(expected_companies)
+            repaired_company_memberships_added = 0
+            repaired_company_memberships_removed = 0
+            for slug in sorted(company_slugs):
+                membership_key = self._key("company", slug)
+                actual = {str(value) for value in await client.smembers(membership_key)}
+                desired = expected_companies.get(slug, set())
+                stale = actual - desired
+                missing = desired - actual
+                if stale:
+                    pipe.srem(membership_key, *sorted(stale))
+                    repaired_company_memberships_removed += len(stale)
+                if missing:
+                    pipe.sadd(membership_key, *sorted(missing))
+                    repaired_company_memberships_added += len(missing)
+                if desired:
+                    pipe.sadd(self._key("company-keys"), slug)
+                else:
+                    pipe.delete(membership_key)
+                    pipe.srem(self._key("company-keys"), slug)
+
+            actual_id_hashes = {
+                str(value) for value in await client.smembers(self._key("interview-id-keys"))
+            }
+            repaired_interview_ids_added = 0
+            repaired_interview_ids_removed = 0
+            for id_hash in sorted(actual_id_hashes - set(expected_ids)):
+                pipe.delete(self._key("interview-id", id_hash))
+                pipe.srem(self._key("interview-id-keys"), id_hash)
+                repaired_interview_ids_removed += 1
+            for id_hash, canonical_url in expected_ids.items():
+                actual_url = await client.get(self._key("interview-id", id_hash))
+                if actual_url != canonical_url:
+                    pipe.set(self._key("interview-id", id_hash), canonical_url)
+                    repaired_interview_ids_added += 1
+                pipe.sadd(self._key("interview-id-keys"), id_hash)
+
+            await pipe.execute()
+
+        self._memory = {item.canonical_url: item for item in projections}
+        self._company_members = expected_companies
+        self._registry = expected_registries
+        self._interview_id_urls = {
+            item.interview_id: item.canonical_url
+            for item in projections if item.interview_id
+        }
+
+        changed = bool(
+            missing_page_hashes
+            or invalid_page_hashes
+            or repaired_url_mappings
+            or repaired_registry_entries
+            or repaired_company_memberships_added
+            or repaired_company_memberships_removed
+            or repaired_interview_ids_added
+            or repaired_interview_ids_removed
+        )
+        if changed:
+            try:
+                await client.incr(self._key("query-generation"))
+            except Exception as exc:
+                logger.warning("Could not bump query generation after reconciliation: {}", exc)
+
+        synchronized = await self.wait_for_search_indexing()
+        return {
+            "backend": "redis",
+            "reconciled": True,
+            "projections_scanned": len(projections),
+            "missing_page_documents_removed": len(missing_page_hashes),
+            "invalid_page_documents_removed": len(invalid_page_hashes),
+            "url_mappings_repaired": repaired_url_mappings,
+            "registry_entries_repaired": repaired_registry_entries,
+            "company_memberships_added": repaired_company_memberships_added,
+            "company_memberships_removed": repaired_company_memberships_removed,
+            "interview_id_mappings_added_or_repaired": repaired_interview_ids_added,
+            "interview_id_mappings_removed": repaired_interview_ids_removed,
+            "search_index_synchronized": synchronized,
+            "changed": changed,
         }
 
     async def index_interviews(

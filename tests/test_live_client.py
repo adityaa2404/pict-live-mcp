@@ -599,3 +599,84 @@ async def test_indexed_projection_hydration_backfills_legacy_metadata(monkeypatc
     assert loaded[0].date == "Saturday, September 5, 2026"
     assert fake_index.indexed == loaded
     assert fake_index.wait_calls == 1
+
+
+
+@pytest.mark.asyncio
+async def test_direct_experience_fetch_uses_and_updates_http_validators(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.services.live_client import PICTLiveClient
+
+    url = "https://www.pict.live/single/conditional-experience"
+    cached_html = "<html><body>Cached experience HTML</body></html>"
+    registry = SimpleNamespace(etag='"v4"', last_modified="Sun, 08 Nov 2026 12:00:00 GMT")
+    cache_set = AsyncMock()
+    fetch_response = AsyncMock(
+        return_value=SimpleNamespace(
+            html=cached_html,
+            headers={"etag": '"v4"', "last-modified": registry.last_modified},
+            status_code=304,
+            transport="http_304",
+        )
+    )
+    get_registry = AsyncMock(return_value=registry)
+    update_validators = AsyncMock()
+    monkeypatch.setattr("app.services.live_client.cache_manager.get", AsyncMock(return_value=cached_html))
+    monkeypatch.setattr("app.services.live_client.cache_manager.set", cache_set)
+    monkeypatch.setattr("app.services.live_client.source_index.get_registry", get_registry)
+    monkeypatch.setattr("app.services.live_client.source_index.update_http_validators", update_validators)
+    monkeypatch.setattr("app.services.live_client.NavigationEngine.fetch_page_response", fetch_response)
+
+    result = await PICTLiveClient()._fetch(url)
+
+    assert result == cached_html
+    fetch_response.assert_awaited_once_with(
+        url,
+        request_headers={
+            "If-None-Match": '"v4"',
+            "If-Modified-Since": registry.last_modified,
+        },
+        not_modified_html=cached_html,
+    )
+    update_validators.assert_awaited_once_with(
+        url,
+        etag='"v4"',
+        last_modified=registry.last_modified,
+    )
+    cache_set.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_non_experience_fetch_does_not_create_interview_registry_entries(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.services.live_client import PICTLiveClient
+
+    url = "https://www.pict.live/companies"
+    html = "<html><body>Company directory page</body></html>"
+    get_registry = AsyncMock()
+    update_validators = AsyncMock()
+    monkeypatch.setattr("app.services.live_client.cache_manager.get", AsyncMock(return_value=None))
+    monkeypatch.setattr("app.services.live_client.cache_manager.set", AsyncMock())
+    monkeypatch.setattr(
+        "app.services.live_client.NavigationEngine.fetch_page_response",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                html=html,
+                headers={"etag": '"directory-v1"'},
+                status_code=200,
+                transport="http",
+            )
+        ),
+    )
+    monkeypatch.setattr("app.services.live_client.source_index.get_registry", get_registry)
+    monkeypatch.setattr("app.services.live_client.source_index.update_http_validators", update_validators)
+
+    result = await PICTLiveClient()._fetch(url)
+
+    assert result == html
+    get_registry.assert_not_awaited()
+    update_validators.assert_not_awaited()

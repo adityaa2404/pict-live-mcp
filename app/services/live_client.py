@@ -40,12 +40,52 @@ class PICTLiveClient:
         self.last_discovery_report: dict = {}
         self.last_crawl_report: dict = {}
 
+    @staticmethod
+    def _page_cache_key(url: str) -> str:
+        return f"pict-live:page:v1:{hashlib.sha256(url.encode('utf-8')).hexdigest()}"
+
     async def _fetch(self, url: str) -> str:
-        return await NavigationEngine.fetch_page_html(url)
+        """Fetch page HTML, revalidating cached experience pages with HTTP validators."""
+        cache_key = self._page_cache_key(url)
+        cached_html = await cache_manager.get(cache_key)
+        request_headers: dict[str, str] = {}
+        is_experience = urlparse(url).path.startswith("/single/")
+
+        # Only durable PICT detail pages belong in the interview source registry.
+        # Directory, feed, sitemap, and profile pages must not pollute it.
+        registry = await source_index.get_registry(url) if is_experience else None
+        if is_experience and isinstance(cached_html, str) and cached_html:
+            if registry and registry.etag:
+                request_headers["If-None-Match"] = registry.etag
+            if registry and registry.last_modified:
+                request_headers["If-Modified-Since"] = registry.last_modified
+
+        response = await NavigationEngine.fetch_page_response(
+            url,
+            request_headers=request_headers,
+            not_modified_html=(
+                cached_html if isinstance(cached_html, str) and cached_html else None
+            ),
+        )
+        html = response.html
+
+        if is_experience:
+            await source_index.update_http_validators(
+                url,
+                etag=response.headers.get("etag"),
+                last_modified=response.headers.get("last-modified"),
+            )
+
+        await cache_manager.set(
+            cache_key,
+            html,
+            ttl=settings.page_cache_ttl_seconds,
+        )
+        return html
 
     async def _fetch_cached(self, url: str) -> str:
         """Use a TTL page cache only for non-forced, ordinary reads."""
-        cache_key = f"pict-live:page:v1:{hashlib.sha256(url.encode('utf-8')).hexdigest()}"
+        cache_key = self._page_cache_key(url)
         cached = await cache_manager.get(cache_key)
         if isinstance(cached, str) and cached:
             return cached
@@ -836,4 +876,4 @@ class PICTLiveClient:
         return profile
 
 
-live_client = PICTLiveClient()
+

@@ -3,7 +3,11 @@ from __future__ import annotations
 import asyncio
 from urllib.parse import urlparse
 
-from app.browser.crawl4ai_runtime import Crawl4AIHTTPError, crawl4ai_runtime
+from app.browser.crawl4ai_runtime import (
+    Crawl4AIHTTPError,
+    CrawlFetchResult,
+    crawl4ai_runtime,
+)
 from app.config.settings import settings
 from app.utils.logger import logger
 
@@ -23,6 +27,26 @@ class NavigationEngine:
             target.scheme in {"http", "https"}
             and bool(target.netloc)
             and target.netloc.casefold() == base.netloc.casefold()
+        )
+
+    @staticmethod
+    async def fetch_page_response(
+        url: str,
+        *,
+        request_headers: dict[str, str] | None = None,
+        not_modified_html: str | None = None,
+    ) -> CrawlFetchResult:
+        if not NavigationEngine._is_allowed_url(url):
+            raise ValueError("Refusing to navigate outside the configured PICT Live host.")
+        path = urlparse(url).path.rstrip("/")
+        is_sitemap = path.lower().endswith(".xml")
+        return await crawl4ai_runtime.fetch_page_response(
+            url,
+            wait_for=None,
+            bypass_cache=True,
+            scan_full_page=not is_sitemap and not path.startswith("/single/"),
+            request_headers=request_headers,
+            not_modified_html=not_modified_html,
         )
 
     @staticmethod

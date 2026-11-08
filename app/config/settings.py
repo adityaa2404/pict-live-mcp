@@ -18,6 +18,23 @@ class Settings(BaseSettings):
     browser_timeout_ms: int = Field(default=30000, alias="BROWSER_TIMEOUT_MS")
     max_concurrent_tabs: int = Field(default=5, alias="MAX_CONCURRENT_TABS")
     crawl_concurrency: int = Field(default=2, alias="CRAWL_CONCURRENCY")
+    crawl_user_agent: str = Field(
+        default="PICTLiveMCPBot/1.0",
+        alias="CRAWL_USER_AGENT",
+    )
+    crawl_min_host_delay_seconds: float = Field(
+        default=0.5,
+        alias="CRAWL_MIN_HOST_DELAY_SECONDS",
+    )
+    crawl_robots_cache_seconds: int = Field(
+        default=86400,
+        alias="CRAWL_ROBOTS_CACHE_SECONDS",
+    )
+    crawl_http_first_enabled: bool = Field(default=True, alias="CRAWL_HTTP_FIRST_ENABLED")
+    crawl_max_retries: int = Field(default=3, alias="CRAWL_MAX_RETRIES")
+    crawl_retry_backoff_seconds: float = Field(default=0.5, alias="CRAWL_RETRY_BACKOFF_SECONDS")
+    crawl_retry_max_delay_seconds: float = Field(default=30.0, alias="CRAWL_RETRY_MAX_DELAY_SECONDS")
+    crawl_static_min_text_chars: int = Field(default=80, alias="CRAWL_STATIC_MIN_TEXT_CHARS")
     agent_max_pages: int = Field(default=25, alias="AGENT_MAX_PAGES")
     pict_agent_max_pages: int = Field(default=1000, alias="PICT_AGENT_MAX_PAGES")
     crawl_batch_size: int = Field(default=10, alias="CRAWL_BATCH_SIZE")

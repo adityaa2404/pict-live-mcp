@@ -270,3 +270,28 @@ async def test_interview_id_lookup_reads_legacy_projection_without_reverse_mappi
 
     assert result is not None
     assert result.source_url == interview.source_url
+
+
+
+@pytest.mark.asyncio
+async def test_registry_http_validators_are_preserved_when_source_is_reobserved():
+    index = SourceIndex(redis_url="", prefix="test-http-validators")
+    url = "https://www.pict.live/single/etag-test"
+
+    await index.observe_urls([url], source_id="pict-live")
+    await index.update_http_validators(
+        url,
+        etag='"etag-1"',
+        last_modified="Sun, 08 Nov 2026 12:00:00 GMT",
+    )
+    before = await index.get_registry(url)
+    assert before is not None
+    assert before.etag == '"etag-1"'
+    assert before.last_modified == "Sun, 08 Nov 2026 12:00:00 GMT"
+
+    await index.observe_urls([url], source_id="pict-live")
+    after = await index.get_registry(url)
+
+    assert after is not None
+    assert after.etag == before.etag
+    assert after.last_modified == before.last_modified

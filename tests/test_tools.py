@@ -263,6 +263,7 @@ async def test_mcp_tools_register():
     assert {
         "refresh_live_data",
         "search_source_index",
+        "source_index_reconcile",
         "get_interview_experience",
         "search_company",
         "get_interview",

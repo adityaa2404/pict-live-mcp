@@ -237,6 +237,11 @@ def register_tools(mcp: FastMCP) -> None:
         }
 
     @mcp.tool()
+    async def source_index_reconcile() -> Dict[str, Any]:
+        """Repair derived source-index mappings from durable page projections."""
+        return await source_index.reconcile()
+
+    @mcp.tool()
     async def pict_live_resume(run_id: str) -> Dict[str, Any]:
         """Resume an interrupted checkpointed PICT Live crawl by its run_id."""
         if not run_id.strip():
