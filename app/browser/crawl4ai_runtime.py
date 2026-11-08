@@ -47,6 +47,7 @@ class Crawl4AIRuntime:
     """Polite HTTP-first fetcher with a shared Chromium fallback."""
 
     MAX_REDIRECTS = 3
+    REDIRECT_STATUS_CODES = {301, 302, 303, 307, 308}
     RETRYABLE_STATUS_CODES = {408, 425, 429, 500, 502, 503, 504}
 
     def __init__(self) -> None:
@@ -122,7 +123,7 @@ class Crawl4AIRuntime:
                 headers=request_headers,
                 follow_redirects=False,
             )
-            if not response.is_redirect:
+            if response.status_code not in self.REDIRECT_STATUS_CODES:
                 if not self._same_origin(current_url, url):
                     raise ValueError("HTTP redirect changed the source origin.")
                 return response
@@ -137,6 +138,7 @@ class Crawl4AIRuntime:
                 raise ValueError(
                     f"robots.txt disallows this crawler from following redirect to {redirected}"
                 )
+            await crawl_policy.wait_for_redirect(origin, robots, redirected)
             current_url = redirected
         raise RuntimeError(f"Too many redirects while fetching {url}.")
 

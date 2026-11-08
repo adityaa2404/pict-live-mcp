@@ -24,7 +24,7 @@ async def test_robots_disallow_is_checked_before_a_page_request(monkeypatch):
         if request.url.path == "/robots.txt":
             return httpx.Response(
                 200,
-                text="User-agent: *\\nDisallow: /private",
+                text="User-agent: *\nDisallow: /private",
             )
         return httpx.Response(200, text="<html>page</html>")
 
@@ -110,3 +110,36 @@ def test_retry_after_delay_is_not_shortened_to_local_backoff_max(monkeypatch):
     policy.defer_host("https://example.test/page", 120)
 
     assert policy._blocked_until["https://example.test"] - started >= 119
+
+
+
+@pytest.mark.asyncio
+async def test_host_start_spacing_does_not_hold_slot_for_full_fetch(monkeypatch):
+    import asyncio
+
+    policy = CrawlPolicy()
+    monkeypatch.setattr(settings, "crawl_min_host_delay_seconds", 0)
+
+    async def handler(request):
+        return httpx.Response(404)
+
+    first_inside = asyncio.Event()
+    release_first = asyncio.Event()
+    second_inside = asyncio.Event()
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        async def first_request():
+            async with policy.request_slot("https://example.test/first", client):
+                first_inside.set()
+                await release_first.wait()
+
+        async def second_request():
+            await first_inside.wait()
+            async with policy.request_slot("https://example.test/second", client):
+                second_inside.set()
+
+        first_task = asyncio.create_task(first_request())
+        second_task = asyncio.create_task(second_request())
+        await asyncio.wait_for(second_inside.wait(), timeout=0.25)
+        release_first.set()
+        await asyncio.gather(first_task, second_task)

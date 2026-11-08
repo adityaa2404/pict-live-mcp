@@ -571,8 +571,9 @@ configured descriptive User-Agent, retrieves and caches robots.txt, and refuses
 paths disallowed for this crawler. A robots.txt 404/410 is treated as no published
 rules; access-denied, server-error, and unreadable robots responses fail closed.
 
-Requests to the same host are serialized within each MCP process. The policy
-respects robots Crawl-delay and Request-rate directives, applies
+Request starts to the same host are spaced within each MCP process while
+allowing bounded in-flight requests to overlap. The policy respects robots
+Crawl-delay and Request-rate directives, applies
 CRAWL_MIN_HOST_DELAY_SECONDS, and defers the host after Retry-After responses.
 Retry-After delta-seconds and HTTP dates are supported. This limiter is
 process-local, so deployments with multiple replicas should keep aggregate

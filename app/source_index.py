@@ -848,6 +848,7 @@ class SourceIndex:
         page_keys = [self._key("page", value) for value in hashes]
         raw_pages = await client.mget(page_keys) if page_keys else []
         projections: list[SourceProjection] = []
+        missing_page_hashes: list[str] = []
         invalid_page_hashes: list[str] = []
         for digest, raw in zip(hashes, raw_pages):
             if raw is None:

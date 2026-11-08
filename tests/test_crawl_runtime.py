@@ -34,7 +34,7 @@ async def test_static_html_uses_http_without_starting_chromium(monkeypatch):
     async def handler(request):
         calls.append(request.url.path)
         if request.url.path == "/robots.txt":
-            return httpx.Response(200, text="User-agent: *\\nAllow: /")
+            return httpx.Response(200, text="User-agent: *\nAllow: /")
         return httpx.Response(
             200,
             headers={"content-type": "text/html", "etag": '"v1"'},
@@ -61,7 +61,7 @@ async def test_static_html_uses_http_without_starting_chromium(monkeypatch):
 async def test_javascript_shell_falls_back_to_chromium(monkeypatch):
     async def handler(request):
         if request.url.path == "/robots.txt":
-            return httpx.Response(200, text="User-agent: *\\nAllow: /")
+            return httpx.Response(200, text="User-agent: *\nAllow: /")
         return httpx.Response(
             200,
             headers={"content-type": "text/html"},
@@ -96,7 +96,7 @@ async def test_retry_after_is_honoured_for_http_503(monkeypatch):
     async def handler(request):
         nonlocal page_calls
         if request.url.path == "/robots.txt":
-            return httpx.Response(200, text="User-agent: *\\nAllow: /")
+            return httpx.Response(200, text="User-agent: *\nAllow: /")
         page_calls += 1
         if page_calls == 1:
             return httpx.Response(503, headers={"Retry-After": "0"})
@@ -125,7 +125,7 @@ async def test_conditional_304_returns_cached_html(monkeypatch):
 
     async def handler(request):
         if request.url.path == "/robots.txt":
-            return httpx.Response(200, text="User-agent: *\\nAllow: /")
+            return httpx.Response(200, text="User-agent: *\nAllow: /")
         seen_headers.append(request.headers.get("if-none-match"))
         return httpx.Response(304, headers={"etag": '"v1"'})
 
@@ -150,7 +150,7 @@ async def test_conditional_304_returns_cached_html(monkeypatch):
 async def test_http_redirect_cannot_escape_source_origin(monkeypatch):
     async def handler(request):
         if request.url.path == "/robots.txt":
-            return httpx.Response(200, text="User-agent: *\\nAllow: /")
+            return httpx.Response(200, text="User-agent: *\nAllow: /")
         return httpx.Response(302, headers={"Location": "https://evil.example/collect"})
 
     runtime = await make_runtime_client(Crawl4AIRuntime(), handler)
@@ -189,7 +189,7 @@ async def test_same_origin_redirect_checks_robots_before_following(monkeypatch):
         if request.url.path == "/robots.txt":
             return httpx.Response(
                 200,
-                text="User-agent: *\\nDisallow: /private",
+                text="User-agent: *\nDisallow: /private",
             )
         if request.url.path == "/entry":
             return httpx.Response(
@@ -212,7 +212,7 @@ async def test_same_origin_redirect_checks_robots_before_following(monkeypatch):
 async def test_browser_fallback_uses_http_checked_redirect_target(monkeypatch):
     async def handler(request):
         if request.url.path == "/robots.txt":
-            return httpx.Response(200, text="User-agent: *\\nAllow: /")
+            return httpx.Response(200, text="User-agent: *\nAllow: /")
         if request.url.path == "/entry":
             return httpx.Response(302, headers={"Location": "/app"})
         return httpx.Response(

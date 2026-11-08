@@ -161,6 +161,34 @@ class CrawlPolicy:
             delay = max(delay, float(request_rate.seconds) / float(request_rate.requests))
         return delay
 
+    async def _schedule_request_start(
+        self,
+        origin: str,
+        parser: RobotFileParser,
+        url: str,
+    ) -> None:
+        """Reserve a per-host start time without serializing the whole fetch."""
+        host_lock = self._host_locks.setdefault(origin, asyncio.Lock())
+        async with host_lock:
+            delay = await self._request_delay(parser, url)
+            now = time.monotonic()
+            earliest = max(
+                self._last_started.get(origin, 0.0) + delay,
+                self._blocked_until.get(origin, 0.0),
+            )
+            if earliest > now:
+                await asyncio.sleep(earliest - now)
+            self._last_started[origin] = time.monotonic()
+
+    async def wait_for_redirect(
+        self,
+        origin: str,
+        parser: RobotFileParser,
+        url: str,
+    ) -> None:
+        """Apply normal host spacing to a redirect request within an active slot."""
+        await self._schedule_request_start(origin, parser, url)
+
     @asynccontextmanager
     async def request_slot(
         self,
@@ -172,21 +200,10 @@ class CrawlPolicy:
         if not parser.can_fetch(settings.crawl_user_agent, url):
             raise CrawlDisallowedError(f"robots.txt disallows this crawler from fetching {url}")
 
-        host_lock = self._host_locks.setdefault(origin, asyncio.Lock())
-        await host_lock.acquire()
-        try:
-            delay = await self._request_delay(parser, url)
-            now = time.monotonic()
-            earliest = max(
-                self._last_started.get(origin, 0.0) + delay,
-                self._blocked_until.get(origin, 0.0),
-            )
-            if earliest > now:
-                await asyncio.sleep(earliest - now)
-            self._last_started[origin] = time.monotonic()
-            yield
-        finally:
-            host_lock.release()
+        # Reserve only the request start, not the whole response lifetime. This
+        # lets bounded in-flight requests overlap while preserving spacing.
+        await self._schedule_request_start(origin, parser, url)
+        yield
 
     def defer_host(self, url: str, seconds: float) -> None:
         origin = self._origin(url)
