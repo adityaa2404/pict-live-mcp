@@ -13,6 +13,7 @@ from app.services.live_client import (
     PICTLiveClient,
 )
 from app.services.search import SearchEngine
+from app.source_index import projection_from_interview
 
 
 PHONEPE_CURRENT_LAYOUT_HTML = """
@@ -551,3 +552,50 @@ async def test_targeted_company_refresh_skips_fresh_sources(monkeypatch):
     fake_frontier.complete.assert_awaited_once_with([stale_url])
     assert fake_index.wait_calls == 1
     assert stale_url in fake_index.observed and fresh_url in fake_index.observed
+
+
+@pytest.mark.asyncio
+async def test_indexed_projection_hydration_backfills_legacy_metadata(monkeypatch):
+    from app.models.schemas import Interview
+
+    url = "https://www.pict.live/single/phonepe-metadata-upgrade"
+    legacy_interview = Interview(
+        id="legacy-phonepe",
+        source_url=url,
+        company="PhonePe",
+    )
+    legacy_projection = projection_from_interview(
+        legacy_interview,
+        source_id="pict-live",
+    ).model_copy(update={"schema_version": 1})
+
+    class FakeSourceIndex:
+        def __init__(self):
+            self.indexed = []
+            self.wait_calls = 0
+
+        async def index_interviews(self, interviews, **kwargs):
+            self.indexed.extend(interviews)
+            return {"created": len(interviews), "updated": 0, "unchanged": 0}
+
+        async def wait_for_search_indexing(self):
+            self.wait_calls += 1
+            return True
+
+    fake_index = FakeSourceIndex()
+    client = PICTLiveClient()
+    monkeypatch.setattr(
+        client,
+        "_fetch_cached",
+        AsyncMock(return_value=PHONEPE_CURRENT_LAYOUT_HTML),
+    )
+    monkeypatch.setattr("app.services.live_client.source_index", fake_index)
+
+    loaded = await client.load_indexed_projections([legacy_projection])
+
+    assert len(loaded) == 1
+    assert loaded[0].company == "PhonePe"
+    assert loaded[0].author == "Harsh Lembhe"
+    assert loaded[0].date == "Saturday, September 5, 2026"
+    assert fake_index.indexed == loaded
+    assert fake_index.wait_calls == 1

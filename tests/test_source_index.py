@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+
 import pytest
 
 from app.config.settings import settings
@@ -20,6 +22,8 @@ def make_interview(*, question: str = "Explain deadlock and its prevention.") ->
         source_url="https://www.pict.live/single/siemens-sde-intern/?utm_source=test#rounds",
         company="Siemens",
         role="SDE Intern",
+        author="Harsh Lembhe",
+        date="Saturday, September 5, 2026",
         batch="2027",
         technologies=["Python", "SQL"],
         questions=[question],
@@ -39,7 +43,14 @@ def test_projection_is_canonical_and_keeps_searchable_fields():
     assert projection.company_slug == "siemens"
     assert projection.role_family == "sde"
     assert projection.employment_type == "intern"
+    assert projection.interview_id == "siemens-1"
+    assert projection.author == "Harsh Lembhe"
+    assert projection.date == "Saturday, September 5, 2026"
+    assert projection.round_count == 1
+    assert "Harsh Lembhe" in projection.searchable_text
     assert "deadlock" in projection.searchable_text
+    assert "deadlock" in projection.technology_search_text
+    assert "Siemens" not in projection.technology_search_text
 
 
 @pytest.mark.asyncio
@@ -217,3 +228,45 @@ async def test_wait_for_search_indexing_is_skipped_when_upstash_search_is_disabl
 
     assert await index.wait_for_search_indexing() is None
     redis_get.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_projection_search_can_find_candidate_author():
+    index = SourceIndex(redis_url="", prefix="test-author-search")
+    await index.upsert(
+        projection_from_interview(make_interview(), source_id="pict-live")
+    )
+
+    matches = await index.search(SourceIndexQuery(query="Harsh Lembhe"))
+
+    assert [item.author for item in matches] == ["Harsh Lembhe"]
+
+
+@pytest.mark.asyncio
+async def test_interview_id_reverse_lookup_uses_persisted_mapping():
+    index = SourceIndex(redis_url="", prefix="test-interview-id")
+    interview = make_interview()
+    await index.upsert(projection_from_interview(interview, source_id="pict-live"))
+
+    result = await index.get_by_interview_id(interview.id)
+
+    assert result is not None
+    assert result.source_url == interview.source_url
+    assert result.interview_id == interview.id
+
+
+@pytest.mark.asyncio
+async def test_interview_id_lookup_reads_legacy_projection_without_reverse_mapping():
+    index = SourceIndex(redis_url="", prefix="test-legacy-interview-id")
+    interview = make_interview()
+    stable_id = f"pict-{hashlib.sha1(interview.source_url.encode('utf-8')).hexdigest()[:16]}"
+    interview = interview.model_copy(update={"id": stable_id})
+    legacy = projection_from_interview(
+        interview, source_id="pict-live"
+    ).model_copy(update={"schema_version": 1, "interview_id": None})
+    await index.upsert(legacy)
+
+    result = await index.get_by_interview_id(stable_id)
+
+    assert result is not None
+    assert result.source_url == interview.source_url

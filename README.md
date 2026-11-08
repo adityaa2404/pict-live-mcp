@@ -170,6 +170,13 @@ targeted crawl, synchronizes Upstash Search when enabled, and retries before
 returning no results. Use `source_index_status` to inspect index, frontier,
 and cache backend connectivity and durability mode.
 
+The original candidate, role, technology, keyword, company-analytics, and
+interview-ID tools now query compact source projections first. Full experience
+pages are fetched only for the selected records that require round details,
+questions, or comments. Existing v1 projections are upgraded with author,
+date, and interview-ID metadata the first time a metadata-dependent tool is
+used; successfully upgraded records are written back as v2 projections.
+
 ## Exposed MCP tools
 
 The server exposes the original 16 PICT Live tools plus agentic crawl,

@@ -15,7 +15,7 @@ from app.models.schemas import Interview, Profile
 from app.observability import runtime_metrics
 from app.parser.extractor import ExtractorEngine
 from app.services.search import SearchEngine
-from app.source_index import SourceIndexQuery, slugify, source_index
+from app.source_index import INDEX_SCHEMA_VERSION, SourceIndexQuery, SourceProjection, slugify, source_index
 from app.utils.logger import logger
 
 
@@ -702,6 +702,53 @@ class PICTLiveClient:
             )
             return interviews
 
+    async def load_indexed_projections(
+        self, projections: list[SourceProjection]
+    ) -> List[Interview]:
+        """Fetch full pages only for already-matched source-index projections."""
+        if not projections:
+            return []
+
+        semaphore = asyncio.Semaphore(max(1, settings.max_concurrent_tabs))
+
+        async def load(projection: SourceProjection) -> Optional[Interview]:
+            async with semaphore:
+                try:
+                    html = await self._fetch_cached(projection.source_url)
+                    item = ExtractorEngine.parse_interview_page(html, projection.source_url)
+                    if item is None:
+                        logger.warning(
+                            "Indexed source no longer parses as an interview: {}",
+                            projection.source_url,
+                        )
+                    return item
+                except Exception as exc:
+                    logger.warning(
+                        "Indexed source fetch failed for {}: {}",
+                        projection.source_url,
+                        exc,
+                    )
+                    return None
+
+        parsed = await asyncio.gather(*(load(projection) for projection in projections))
+        interviews = [item for item in parsed if item is not None]
+
+        # Older projection documents predate author/date/interview-ID metadata.
+        # Re-index successful upgrades so subsequent lookups stay index-first.
+        legacy_interviews = [
+            item
+            for projection, item in zip(projections, parsed)
+            if item is not None and projection.schema_version < INDEX_SCHEMA_VERSION
+        ]
+        if legacy_interviews:
+            await source_index.index_interviews(
+                legacy_interviews,
+                source_id="pict-live",
+            )
+            await source_index.wait_for_search_indexing()
+
+        return interviews
+
     async def find_interviews(
         self, company: Optional[str] = None, role: Optional[str] = None
     ) -> List[Interview]:
@@ -721,22 +768,7 @@ class PICTLiveClient:
                     SourceIndexQuery(company_slug=company, limit=100)
                 )
             if projections:
-                semaphore = asyncio.Semaphore(max(1, settings.max_concurrent_tabs))
-
-                async def load_projection(url: str) -> Optional[Interview]:
-                    async with semaphore:
-                        try:
-                            return ExtractorEngine.parse_interview_page(
-                                await self._fetch_cached(url), url
-                            )
-                        except Exception as exc:
-                            logger.warning("Indexed source fetch failed for {}: {}", url, exc)
-                            return None
-
-                parsed = await asyncio.gather(
-                    *(load_projection(projection.source_url) for projection in projections)
-                )
-                interviews = [item for item in parsed if item is not None]
+                interviews = await self.load_indexed_projections(projections)
             else:
                 # Preserve compatibility for callers that have just performed
                 # a non-agentic crawl in this process.  Do not initiate a

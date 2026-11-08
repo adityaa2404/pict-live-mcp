@@ -27,7 +27,7 @@ from app.models.schemas import Interview
 from app.utils.logger import logger
 
 
-INDEX_SCHEMA_VERSION = 1
+INDEX_SCHEMA_VERSION = 2
 _WHITESPACE = re.compile(r"\s+")
 _NON_SLUG = re.compile(r"[^a-z0-9]+")
 _GENERIC_RETRIEVAL_QUERIES = {
@@ -90,6 +90,11 @@ class SourceProjection(BaseModel):
     source_id: str
     canonical_url: str
     source_url: str
+    interview_id: Optional[str] = None
+    author: Optional[str] = None
+    date: Optional[str] = None
+    round_count: Optional[int] = None
+    offer_status: Optional[str] = None
     page_type: Literal["interview"] = "interview"
     company: str
     company_slug: Optional[str] = None
@@ -100,6 +105,7 @@ class SourceProjection(BaseModel):
     branch: Optional[str] = None
     technologies: list[str] = Field(default_factory=list)
     searchable_text: str
+    technology_search_text: str = ""
     content_hash: str
     last_seen_at: str
     last_checked_at: str
@@ -175,16 +181,21 @@ def projection_from_interview(
     observed_at = observed_at or utc_now()
     canonical_url = canonicalize_url(interview.source_url)
     role_family, employment_type = classify_role(interview.role, canonical_url)
-    searchable_parts = [
-        interview.company,
-        interview.role or "",
-        interview.batch or "",
-        interview.branch or "",
+    technology_parts = [
         " ".join(interview.technologies),
         " ".join(interview.questions),
         " ".join(round_detail.round_name for round_detail in interview.rounds),
         " ".join(round_detail.description for round_detail in interview.rounds),
         " ".join(interview.tips),
+    ]
+    technology_search_text = _clean(" ".join(technology_parts))[:32_000]
+    searchable_parts = [
+        interview.company,
+        interview.role or "",
+        interview.author or "",
+        interview.batch or "",
+        interview.branch or "",
+        technology_search_text,
     ]
     searchable_text = _clean(" ".join(searchable_parts))[:32_000]
     # A hash of the retained projection prevents volatile page chrome, reads,
@@ -193,6 +204,9 @@ def projection_from_interview(
     fingerprint = {
         "company": interview.company,
         "role": interview.role,
+        "author": interview.author,
+        "date": interview.date,
+        "offer_status": interview.offer_status,
         "batch": interview.batch,
         "branch": interview.branch,
         "technologies": interview.technologies,
@@ -207,6 +221,11 @@ def projection_from_interview(
         source_id=source_id,
         canonical_url=canonical_url,
         source_url=interview.source_url,
+        interview_id=interview.id,
+        author=interview.author,
+        date=interview.date,
+        round_count=len(interview.rounds),
+        offer_status=interview.offer_status,
         company=interview.company,
         company_slug=slugify(interview.company),
         role=interview.role,
@@ -216,6 +235,7 @@ def projection_from_interview(
         branch=interview.branch,
         technologies=list(dict.fromkeys(interview.technologies)),
         searchable_text=searchable_text,
+        technology_search_text=technology_search_text,
         content_hash=content_hash,
         last_seen_at=observed_at,
         last_checked_at=observed_at,
@@ -236,6 +256,7 @@ class SourceIndex:
         self._upstash_search_initialized = False
         self._upstash_search_available: Optional[bool] = None
         self._memory: dict[str, SourceProjection] = {}
+        self._interview_id_urls: dict[str, str] = {}
         self._registry: dict[str, SourceRegistryEntry] = {}
         self._company_members: dict[str, set[str]] = {}
         self._query_generation = 0
@@ -246,6 +267,15 @@ class SourceIndex:
     @staticmethod
     def _url_hash(canonical_url: str) -> str:
         return hashlib.sha256(canonical_url.encode("utf-8")).hexdigest()
+
+    def _interview_id_key(self, interview_id: str) -> str:
+        digest = hashlib.sha256(interview_id.encode("utf-8")).hexdigest()
+        return self._key("interview-id", digest)
+
+    @staticmethod
+    def _stable_interview_id(source_url: str) -> str:
+        digest = hashlib.sha1(source_url.encode("utf-8")).hexdigest()[:16]
+        return f"pict-{digest}"
 
     async def _redis(self) -> Optional[aioredis.Redis]:
         if not self._redis_url:
@@ -446,6 +476,33 @@ class SourceIndex:
                 logger.warning("Source-index read failed ({}); using local fallback.", exc)
         return self._memory.get(canonical_url)
 
+    async def get_by_interview_id(self, interview_id: str) -> Optional[SourceProjection]:
+        """Resolve an interview ID without loading the legacy interview archive."""
+        value = interview_id.strip()
+        if not value:
+            return None
+
+        canonical_url = self._interview_id_urls.get(value)
+        client = await self._redis()
+        if canonical_url is None and client is not None:
+            try:
+                canonical_url = await client.get(self._interview_id_key(value))
+            except Exception as exc:
+                logger.warning("Interview-ID lookup failed ({}); scanning projections.", exc)
+
+        if canonical_url:
+            projection = await self.get(canonical_url)
+            if projection is not None:
+                return projection
+
+        # Compatibility for projections written before the interview-ID
+        # reverse map existed. The ID is deterministic from the source URL.
+        for projection in await self._all_projections():
+            candidate_id = projection.interview_id or self._stable_interview_id(projection.source_url)
+            if candidate_id == value:
+                return projection
+        return None
+
     async def get_registry(self, url: str) -> Optional[SourceRegistryEntry]:
         canonical_url = canonicalize_url(url)
         key = self._key("registry", self._url_hash(canonical_url))
@@ -517,6 +574,8 @@ class SourceIndex:
             status = "updated"
 
         self._memory[canonical_url] = projection
+        if projection.interview_id:
+            self._interview_id_urls[projection.interview_id] = canonical_url
         if projection.company_slug:
             self._company_members.setdefault(projection.company_slug, set()).add(canonical_url)
 
@@ -531,6 +590,8 @@ class SourceIndex:
                 async with client.pipeline(transaction=True) as pipe:
                     pipe.set(key, payload)
                     pipe.set(self._key("page", self._url_hash(canonical_url)), payload)
+                    if projection.interview_id:
+                        pipe.set(self._interview_id_key(projection.interview_id), canonical_url)
                     pipe.sadd(self._key("page-keys"), self._url_hash(canonical_url))
                     if projection.company_slug:
                         pipe.sadd(self._key("company", projection.company_slug), canonical_url)
@@ -588,6 +649,20 @@ class SourceIndex:
             except Exception as exc:
                 logger.warning("Source-index projection scan failed ({}).", exc)
         return list(values.values())
+
+    async def list_projections(self) -> list[SourceProjection]:
+        """Return searchable metadata only; source-page bodies remain on demand."""
+        return await self._all_projections()
+
+    async def has_projections(self) -> bool:
+        """Check whether the durable projection set is populated without scanning it."""
+        client = await self._redis()
+        if client is not None:
+            try:
+                return bool(await client.scard(self._key("page-keys")))
+            except Exception as exc:
+                logger.warning("Could not count source-index projections ({}).", exc)
+        return bool(self._memory)
 
     async def search(self, query: SourceIndexQuery) -> list[SourceProjection]:
         """Search persistent projections without loading interview archives.
