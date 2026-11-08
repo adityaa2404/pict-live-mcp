@@ -90,13 +90,23 @@ def register_tools(mcp: FastMCP) -> None:
         )
         results = await source_index.search(search_query)
         recovery: Optional[Dict[str, Any]] = None
-        # A short text-only query is often a company name selected by an
-        # agent.  The refresh method verifies it against PICT's directory, so
-        # this cannot turn an arbitrary question into an unbounded crawl.
-        recovery_candidate = company or (query if len(query.split()) <= 5 else None)
+        # Recovery is company-scoped. A short topic query must not be
+        # interpreted as a company name and accidentally trigger a crawl.
+        recovery_candidate = company.strip() if company and company.strip() else None
         if not results and recover_on_miss and recovery_candidate:
-            recovery = await live_client.refresh_company_index(recovery_candidate)
-            results = await source_index.search(search_query)
+            # A filtered miss does not prove that the company is absent.
+            company_records = await source_index.search(
+                SourceIndexQuery(company_slug=recovery_candidate, limit=1)
+            )
+            if company_records:
+                recovery = {
+                    "company": recovery_candidate,
+                    "reason": "company_indexed_but_no_matching_filters",
+                    "pages_attempted": 0,
+                }
+            else:
+                recovery = await live_client.refresh_company_index(recovery_candidate)
+                results = await source_index.search(search_query)
         return {
             "query": query,
             "applied_query": normalize_retrieval_query(query),

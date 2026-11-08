@@ -318,10 +318,40 @@ class PICTLiveClient:
 
         from app.crawl_frontier import crawl_frontier
 
+        # Targeted recovery should respect freshness. Do not pass requested
+        # company to should_revisit: that override intentionally forces a
+        # revisit in the full refresh path.
+        revisit_urls: list[str] = []
+        fresh_urls = 0
         for url in urls:
-            await crawl_frontier.enqueue(url, await source_index.crawl_priority(url, requested))
-        page_limit = max(1, min(int(max_pages), settings.pict_agent_max_pages, len(urls)))
-        claims = await crawl_frontier.claim_urls(urls, page_limit)
+            should_revisit, _reason = await source_index.should_revisit(url)
+            if should_revisit:
+                revisit_urls.append(url)
+            else:
+                fresh_urls += 1
+
+        if not revisit_urls:
+            return {
+                "company": requested,
+                "matched_companies": [entry["company"] for entry in matches],
+                "urls_discovered": len(urls),
+                "urls_eligible": 0,
+                "urls_skipped_fresh": fresh_urls,
+                "pages_attempted": 0,
+                "records_indexed": 0,
+                "source_index": {"created": 0, "updated": 0, "unchanged": 0},
+                "search_index_synchronized": None,
+                "reason": "all_sources_fresh",
+                "requeued": 0,
+            }
+
+        for url in revisit_urls:
+            await crawl_frontier.enqueue(
+                url,
+                await source_index.crawl_priority(url, requested),
+            )
+        page_limit = max(1, min(int(max_pages), settings.pict_agent_max_pages, len(revisit_urls)))
+        claims = await crawl_frontier.claim_urls(revisit_urls, page_limit)
         target_urls = [claim.url for claim in claims]
 
         async def load(url: str) -> Optional[Interview]:
@@ -341,13 +371,19 @@ class PICTLiveClient:
         if retry:
             await crawl_frontier.defer(retry, priority=850)
         index_counts = await source_index.index_interviews(interviews, source_id="pict-live")
+        search_index_synchronized = (
+            await source_index.wait_for_search_indexing() if interviews else None
+        )
         return {
             "company": requested,
             "matched_companies": [entry["company"] for entry in matches],
             "urls_discovered": len(urls),
+            "urls_eligible": len(revisit_urls),
+            "urls_skipped_fresh": fresh_urls,
             "pages_attempted": len(target_urls),
             "records_indexed": len(interviews),
             "source_index": index_counts,
+            "search_index_synchronized": search_index_synchronized,
             "requeued": len(retry),
         }
 

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import pytest
 
+from app.config.settings import settings
+
 from app.models.schemas import Interview, RoundDetail
 from app.source_index import (
     SourceIndex,
@@ -151,3 +153,67 @@ async def test_crawl_priority_prefers_unchecked_and_requested_company_urls():
     await index.upsert(projection)
     assert await index.crawl_priority(projection.canonical_url) == 100
     assert await index.crawl_priority(projection.canonical_url, requested_company="Siemens") == 1100
+
+
+
+@pytest.mark.asyncio
+async def test_empty_search_results_are_not_reused_from_or_written_to_query_cache(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    class EmptyCache:
+        def __init__(self):
+            self.set_calls = []
+
+        async def get(self, key):
+            # Simulate an empty result written by an older implementation.
+            return []
+
+        async def set(self, key, value, ttl=None):
+            self.set_calls.append((key, value, ttl))
+
+    cache = EmptyCache()
+    index = SourceIndex(redis_url="", prefix="test-index")
+    monkeypatch.setattr(index, "_redis", AsyncMock(return_value=None))
+    monkeypatch.setattr(index, "_all_projections", AsyncMock(return_value=[]))
+    monkeypatch.setattr("app.source_index.cache_manager", cache)
+
+    results = await index.search(SourceIndexQuery(query="not-present"))
+
+    assert results == []
+    assert cache.set_calls == []
+
+
+@pytest.mark.asyncio
+async def test_wait_for_search_indexing_calls_upstash_once_when_enabled(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    class FakeRedis:
+        def __init__(self):
+            self.commands = []
+
+        async def execute_command(self, *args):
+            self.commands.append(args)
+            return 1
+
+    client = FakeRedis()
+    index = SourceIndex(redis_url="rediss://unused", prefix="test-index")
+    index._upstash_search_initialized = True
+    index._upstash_search_available = True
+    monkeypatch.setattr(settings, "index_search_enabled", True)
+    monkeypatch.setattr(index, "_redis", AsyncMock(return_value=client))
+
+    assert await index.wait_for_search_indexing() is True
+    assert client.commands == [("SEARCH.WAITINDEXING", settings.index_search_name)]
+
+
+@pytest.mark.asyncio
+async def test_wait_for_search_indexing_is_skipped_when_upstash_search_is_disabled(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    index = SourceIndex(redis_url="", prefix="test-index")
+    monkeypatch.setattr(settings, "index_search_enabled", False)
+    redis_get = AsyncMock()
+    monkeypatch.setattr(index, "_redis", redis_get)
+
+    assert await index.wait_for_search_indexing() is None
+    redis_get.assert_not_awaited()

@@ -393,6 +393,46 @@ class SourceIndex:
             logger.warning("Upstash Search query unavailable ({}); using projection scan.", exc)
             self._upstash_search_available = False
             return None
+    async def wait_for_search_indexing(self) -> Optional[bool]:
+        """Wait once after a recovery batch before an immediate Search retry.
+
+        Upstash Search indexes writes asynchronously. This is a batch-level
+        barrier, not something called after every individual projection write.
+        None means Search is disabled; False means the barrier was unavailable
+        and callers should use the Redis projection-scan fallback.
+        """
+        if not settings.index_search_enabled:
+            return None
+
+        client = await self._redis()
+        if client is None:
+            return False
+
+        await self._ensure_upstash_search(client)
+        if not self._upstash_search_available:
+            return False
+
+        try:
+            result = await client.execute_command(
+                "SEARCH.WAITINDEXING", settings.index_search_name
+            )
+            if int(result or 0) != 1:
+                self._upstash_search_available = False
+                logger.warning(
+                    "Upstash Search index {} was not ready; using projection scans.",
+                    settings.index_search_name,
+                )
+                return False
+            return True
+        except Exception as exc:
+            # Keep retrieval correct when the immediate Search barrier fails.
+            self._upstash_search_available = False
+            logger.warning(
+                "Upstash Search indexing wait failed ({}); using projection scans.",
+                exc,
+            )
+            return False
+
     async def get(self, url: str) -> Optional[SourceProjection]:
         canonical_url = canonicalize_url(url)
         key = self._key("url", self._url_hash(canonical_url))
@@ -571,8 +611,11 @@ class SourceIndex:
         cache_hash = hashlib.sha256(
             json.dumps({"generation": generation, **query_payload}, sort_keys=True).encode("utf-8")
         ).hexdigest()
-        cached = await cache_manager.get(f"pict-query:v1:{cache_hash}")
-        if isinstance(cached, list):
+        cache_key = f"pict-query:v1:{cache_hash}"
+        cached = await cache_manager.get(cache_key)
+        # Ignore empty entries written by an older implementation: they can
+        # hide documents that have since become visible to the Search index.
+        if isinstance(cached, list) and cached:
             try:
                 return [SourceProjection.model_validate(item) for item in cached]
             except Exception:
@@ -589,11 +632,14 @@ class SourceIndex:
             reverse=True,
         )
         result = matches[:limit]
-        await cache_manager.set(
-            f"pict-query:v1:{cache_hash}",
-            [item.model_dump() for item in result],
-            ttl=settings.query_cache_ttl_seconds,
-        )
+        # Negative search results are cheap to recompute and must not become
+        # sticky false negatives during eventual Search-index visibility.
+        if result:
+            await cache_manager.set(
+                cache_key,
+                [item.model_dump() for item in result],
+                ttl=settings.query_cache_ttl_seconds,
+            )
         return result
 
     async def crawl_priority(self, url: str, requested_company: Optional[str] = None) -> int:
@@ -628,8 +674,12 @@ class SourceIndex:
         if not checked:
             return True, "never_checked"
         try:
-            age = (datetime.now(timezone.utc) - datetime.fromisoformat(checked)).total_seconds()
-        except ValueError:
+            checked_at = datetime.fromisoformat(checked)
+            # Treat legacy naive timestamps as UTC.
+            if checked_at.tzinfo is None:
+                checked_at = checked_at.replace(tzinfo=timezone.utc)
+            age = (datetime.now(timezone.utc) - checked_at).total_seconds()
+        except (TypeError, ValueError):
             return True, "invalid_freshness"
         return age >= settings.source_revisit_seconds, "stale" if age >= settings.source_revisit_seconds else "fresh"
 

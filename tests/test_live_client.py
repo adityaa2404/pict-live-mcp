@@ -460,3 +460,94 @@ def test_parser_extracts_modern_pict_article_without_h1_or_llm():
     assert parsed.reads == 77
     assert len(parsed.rounds) == 2
     assert "How would you generate all valid parentheses combinations?" in parsed.questions
+
+
+
+@pytest.mark.asyncio
+async def test_targeted_company_refresh_skips_fresh_sources(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.crawl_frontier import FrontierClaim
+
+    base = "https://www.pict.live"
+    company_url = f"{base}/companies/siemens"
+    fresh_url = f"{base}/single/siemens-fresh"
+    stale_url = f"{base}/single/siemens-stale"
+
+    directory = """
+    <html><body>
+      <a href="/companies/siemens">
+        <h2>Siemens</h2><span>2 Interviews</span><span>View Details</span>
+      </a>
+    </body></html>
+    """
+    company_page = f"""
+    <html><body>
+      <a href="{fresh_url}">Fresh Siemens experience</a>
+      <a href="{stale_url}">Stale Siemens experience</a>
+    </body></html>
+    """
+    pages = {
+        f"{base}/companies": directory,
+        company_url: company_page,
+        stale_url: LEGACY_SIEMENS_HTML,
+    }
+
+    async def fetch_cached(url):
+        if url not in pages:
+            raise AssertionError(f"Unexpected targeted fetch: {url}")
+        return pages[url]
+
+    class FakeSourceIndex:
+        def __init__(self):
+            self.observed = []
+            self.wait_calls = 0
+
+        async def observe_urls(self, urls, **kwargs):
+            self.observed.extend(urls)
+            return len(urls)
+
+        async def should_revisit(self, url):
+            return (url == stale_url, "stale" if url == stale_url else "fresh")
+
+        async def crawl_priority(self, url, requested_company=None):
+            return 1100 if url == stale_url else 100
+
+        async def index_interviews(self, interviews, **kwargs):
+            return {"created": len(interviews), "updated": 0, "unchanged": 0}
+
+        async def wait_for_search_indexing(self):
+            self.wait_calls += 1
+            return True
+
+    class FakeFrontier:
+        def __init__(self):
+            self.enqueue = AsyncMock()
+            self.claim_urls = AsyncMock(
+                return_value=[FrontierClaim(url=stale_url, priority=1100)]
+            )
+            self.complete = AsyncMock()
+            self.defer = AsyncMock()
+
+    fake_index = FakeSourceIndex()
+    fake_frontier = FakeFrontier()
+    client = PICTLiveClient()
+    monkeypatch.setattr(client, "_fetch_cached", AsyncMock(side_effect=fetch_cached))
+    monkeypatch.setattr("app.services.live_client.source_index", fake_index)
+    monkeypatch.setattr("app.crawl_frontier.crawl_frontier", fake_frontier)
+    monkeypatch.setattr(settings, "max_concurrent_tabs", 2)
+
+    result = await client.refresh_company_index("Siemens", max_pages=10)
+
+    assert result["urls_discovered"] == 2
+    assert result["urls_eligible"] == 1
+    assert result["urls_skipped_fresh"] == 1
+    assert result["pages_attempted"] == 1
+    assert result["records_indexed"] == 1
+    assert result["search_index_synchronized"] is True
+    fake_frontier.enqueue.assert_awaited_once()
+    assert fake_frontier.enqueue.await_args.args[0] == stale_url
+    fake_frontier.claim_urls.assert_awaited_once_with([stale_url], 1)
+    fake_frontier.complete.assert_awaited_once_with([stale_url])
+    assert fake_index.wait_calls == 1
+    assert stale_url in fake_index.observed and fresh_url in fake_index.observed
