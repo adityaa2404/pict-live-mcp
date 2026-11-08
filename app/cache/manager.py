@@ -37,12 +37,22 @@ class CacheManager:
             return None
 
         try:
-            client = aioredis.Redis(
-                host=settings.redis_host,
-                port=settings.redis_port,
-                db=settings.redis_db,
-                socket_timeout=1.5,
-                decode_responses=True,
+            redis_url = settings.cache_redis_url or settings.crawl_redis_url
+            client = (
+                aioredis.from_url(
+                    redis_url,
+                    socket_connect_timeout=1.5,
+                    socket_timeout=1.5,
+                    decode_responses=True,
+                )
+                if redis_url
+                else aioredis.Redis(
+                    host=settings.redis_host,
+                    port=settings.redis_port,
+                    db=settings.redis_db,
+                    socket_timeout=1.5,
+                    decode_responses=True,
+                )
             )
             await client.ping()
             self._redis_client = client

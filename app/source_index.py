@@ -212,6 +212,7 @@ class SourceIndex:
         self._redis_client: Optional[aioredis.Redis] = None
         self._redis_retry_at = 0.0
         self._upstash_search_initialized = False
+        self._upstash_search_available: Optional[bool] = None
         self._memory: dict[str, SourceProjection] = {}
         self._registry: dict[str, SourceRegistryEntry] = {}
         self._company_members: dict[str, set[str]] = {}
@@ -291,12 +292,85 @@ class SourceIndex:
                 "FAST",
             )
             self._upstash_search_initialized = True
+            self._upstash_search_available = True
             logger.info("Ensured Upstash Search index {}.", settings.index_search_name)
         except Exception as exc:
             # Keep this disabled for the process after a capability failure;
             # retries happen after a restart/configuration correction.
             self._upstash_search_initialized = True
+            self._upstash_search_available = False
             logger.warning("Upstash Search setup unavailable ({}); using projection scan.", exc)
+
+    @staticmethod
+    def _upstash_result_projections(raw: object) -> list[SourceProjection]:
+        """Decode both redis-py and RESP forms of ``SEARCH.QUERY`` results."""
+
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except json.JSONDecodeError:
+                return []
+        if not isinstance(raw, list):
+            return []
+
+        results: list[SourceProjection] = []
+        for row in raw:
+            data: object = None
+            if isinstance(row, dict):
+                data = row.get("data") or row.get("value") or row.get("document")
+            elif isinstance(row, (list, tuple)) and len(row) >= 3:
+                # Upstash's RESP response is [key, score, [[path, json]]].
+                fields = row[2]
+                if isinstance(fields, (list, tuple)) and fields:
+                    first = fields[0]
+                    if isinstance(first, (list, tuple)) and len(first) >= 2:
+                        data = first[1]
+            if isinstance(data, str):
+                try:
+                    data = json.loads(data)
+                except json.JSONDecodeError:
+                    continue
+            if not isinstance(data, dict):
+                continue
+            try:
+                results.append(SourceProjection.model_validate(data))
+            except Exception:
+                continue
+        return results
+
+    async def _search_upstash(
+        self, client: aioredis.Redis, query: SourceIndexQuery, limit: int
+    ) -> Optional[list[SourceProjection]]:
+        """Query Upstash Search when configured, otherwise return ``None``.
+
+        A ``None`` result means capability/transport failure and deliberately
+        falls back to the portable Redis projection scan.  An empty list is a
+        genuine index miss and must not be mistaken for a failed query.
+        """
+
+        await self._ensure_upstash_search(client)
+        if not self._upstash_search_available:
+            return None
+        filters: dict[str, object] = {}
+        if query.query.strip():
+            filters["searchable_text"] = query.query.strip()
+        if query.company_slug:
+            filters["company_slug"] = {"$eq": slugify(query.company_slug)}
+        if query.role_family:
+            filters["role_family"] = {"$eq": query.role_family.casefold().strip()}
+        if query.employment_type:
+            filters["employment_type"] = {"$eq": query.employment_type.casefold().strip()}
+        if query.batch:
+            filters["batch"] = {"$eq": query.batch.strip()}
+        try:
+            raw = await client.execute_command(
+                "SEARCH.QUERY", settings.index_search_name, json.dumps(filters), "LIMIT", limit
+            )
+            return self._upstash_result_projections(raw)
+        except Exception as exc:
+            logger.warning("Upstash Search query unavailable ({}); using projection scan.", exc)
+            self._upstash_search_available = False
+            return None
     async def get(self, url: str) -> Optional[SourceProjection]:
         canonical_url = canonicalize_url(url)
         key = self._key("url", self._url_hash(canonical_url))
@@ -480,7 +554,9 @@ class SourceIndex:
                 return [SourceProjection.model_validate(item) for item in cached]
             except Exception:
                 pass
-        matches = [item for item in await self._all_projections() if self._matches_query(item, query)]
+        matches = await self._search_upstash(client, query, limit) if client is not None else None
+        if matches is None:
+            matches = [item for item in await self._all_projections() if self._matches_query(item, query)]
         tokens = _clean(query.query).casefold().split()
         matches.sort(
             key=lambda item: (
@@ -502,7 +578,7 @@ class SourceIndex:
 
         registry = await self.get_registry(url)
         projection = await self.get(url)
-        if registry is None or registry.extraction_status == "discovered":
+        if registry is None or projection is None or registry.extraction_status == "discovered":
             priority = 1000
         elif registry.extraction_status in {"fetch_failed", "rejected"}:
             priority = 850
@@ -519,7 +595,9 @@ class SourceIndex:
         requested_slug = slugify(requested_company)
         if requested_slug and ((projection and projection.company_slug == requested_slug) or requested_slug in canonicalize_url(url)):
             return True, "requested_company"
-        if registry is None or registry.extraction_status == "discovered":
+        # A registry observation alone never proves a usable extraction.  A
+        # crash between registry/status writes must therefore be retried.
+        if registry is None or projection is None or registry.extraction_status == "discovered":
             return True, "new"
         if registry.extraction_status in {"fetch_failed", "rejected"}:
             return True, "retry"
@@ -534,11 +612,14 @@ class SourceIndex:
 
     async def health(self) -> dict[str, object]:
         client = await self._redis()
+        if client is not None:
+            await self._ensure_upstash_search(client)
         return {
             "backend": "redis" if client is not None else "memory",
             "configured": bool(self._redis_url),
             "key_prefix": self._prefix,
             "upstash_search_enabled": settings.index_search_enabled,
+            "upstash_search_available": self._upstash_search_available,
             "local_projection_count": len(self._memory),
         }
 

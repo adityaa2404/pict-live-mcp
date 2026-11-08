@@ -108,6 +108,21 @@ async def test_persistent_projection_search_filters_company_and_canonical_role()
 
 
 @pytest.mark.asyncio
+async def test_upstash_query_response_is_decoded_without_a_projection_scan():
+    index = SourceIndex(redis_url="", prefix="test-index")
+    projection = projection_from_interview(make_interview(), source_id="pict-live")
+    raw_response = [
+        [
+            "test-index:page:abc",
+            "1.0",
+            [["$", projection.model_dump_json()]],
+        ]
+    ]
+
+    assert index._upstash_result_projections(raw_response) == [projection]
+
+
+@pytest.mark.asyncio
 async def test_crawl_priority_prefers_unchecked_and_requested_company_urls():
     index = SourceIndex(redis_url="", prefix="test-index")
     unknown = "https://www.pict.live/single/new"

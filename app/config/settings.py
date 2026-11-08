@@ -1,10 +1,13 @@
+from pathlib import Path
+
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
+    _project_root = Path(__file__).resolve().parents[2]
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=_project_root / ".env",
         env_file_encoding="utf-8",
         extra="ignore",
         populate_by_name=True,
@@ -60,6 +63,7 @@ class Settings(BaseSettings):
     index_search_name: str = Field(default="pict_source_pages_v1", alias="INDEX_SEARCH_NAME")
     index_search_enabled: bool = Field(default=False, alias="INDEX_SEARCH_ENABLED")
     crawl_redis_url: str | None = Field(default=None, alias="CRAWL_REDIS_URL")
+    cache_redis_url: str | None = Field(default=None, alias="CACHE_REDIS_URL")
     crawl_key_prefix: str = Field(default="pict-crawl:v1", alias="CRAWL_KEY_PREFIX")
     crawl_lease_seconds: int = Field(default=300, alias="CRAWL_LEASE_SECONDS")
     source_revisit_seconds: int = Field(default=86400, alias="SOURCE_REVISIT_SECONDS")

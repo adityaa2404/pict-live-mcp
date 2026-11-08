@@ -72,7 +72,7 @@ async def discover(state: PICTLiveCrawlState) -> dict[str, Any]:
             url,
             await source_index.crawl_priority(url, requested_company=requested_company),
         )
-    claims = await crawl_frontier.claim(max_pages)
+    claims = await crawl_frontier.claim_urls(scheduled, max_pages)
     selected_urls = [claim.url for claim in claims]
 
     return {
@@ -294,6 +294,8 @@ async def llm_fallback(state: PICTLiveCrawlState) -> dict[str, Any]:
 
 
 async def check_coverage(state: PICTLiveCrawlState) -> dict[str, Any]:
+    from app.source_index import source_index
+
     records = state.get("records", [])
     record_sources = {
         str(record.get("source_url", "")).rstrip("/")
@@ -319,7 +321,15 @@ async def check_coverage(state: PICTLiveCrawlState) -> dict[str, Any]:
             if url
         }
         all_discovered_urls.update(discovered_urls)
-        parsed_urls = discovered_urls & record_sources
+        # A bounded refresh processes only a frontier slice.  Previously
+        # parsed, still-fresh sources are coverage too; otherwise each small
+        # run incorrectly reports the rest of the persistent index as gaps.
+        indexed_urls = set()
+        for url in discovered_urls - record_sources:
+            registry = await source_index.get_registry(url)
+            if registry and registry.extraction_status in {"parsed", "recovered"}:
+                indexed_urls.add(url)
+        parsed_urls = (discovered_urls & record_sources) | indexed_urls
         all_parsed_company_urls.update(parsed_urls)
 
         discovered = len(discovered_urls) if discovered_urls else int(
@@ -327,7 +337,7 @@ async def check_coverage(state: PICTLiveCrawlState) -> dict[str, Any]:
         )
         parsed = len(parsed_urls) if discovered_urls else min(matching_count, discovered)
         unparsed = max(0, discovered - parsed)
-        missing_parse_urls = sorted(discovered_urls - record_sources)
+        missing_parse_urls = sorted(discovered_urls - parsed_urls)
         missing_discovery = max(0, expected - discovered)
 
         company_rows.append(

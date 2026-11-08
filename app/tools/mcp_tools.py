@@ -55,21 +55,37 @@ def register_tools(mcp: FastMCP) -> None:
         employment_type: Optional[str] = None,
         batch: Optional[str] = None,
         limit: int = 10,
+        recover_on_miss: bool = True,
     ) -> Dict[str, Any]:
-        """Search persistent PICT source projections without rebuilding the in-memory interview corpus."""
-        results = await source_index.search(
-            SourceIndexQuery(
-                query=query,
-                company_slug=company,
-                role_family=role_family,
-                employment_type=employment_type,
-                batch=batch,
-                limit=limit,
-            )
+        """Find PICT interview experiences from the durable index.
+
+        Pass ``company`` whenever known. On an index miss this automatically
+        performs a bounded, company-targeted discovery/crawl, indexes those
+        source pages, and retries before reporting no matches. Results retain
+        the public source URL; they are not invented summaries.
+        """
+        search_query = SourceIndexQuery(
+            query=query,
+            company_slug=company,
+            role_family=role_family,
+            employment_type=employment_type,
+            batch=batch,
+            limit=limit,
         )
+        results = await source_index.search(search_query)
+        recovery: Optional[Dict[str, Any]] = None
+        # A short text-only query is often a company name selected by an
+        # agent.  The refresh method verifies it against PICT's directory, so
+        # this cannot turn an arbitrary question into an unbounded crawl.
+        recovery_candidate = company or (query if len(query.split()) <= 5 else None)
+        if not results and recover_on_miss and recovery_candidate:
+            recovery = await live_client.refresh_company_index(recovery_candidate)
+            results = await source_index.search(search_query)
         return {
             "query": query,
+            "company": company,
             "total": len(results),
+            "recovery": recovery,
             "results": [item.model_dump() for item in results],
         }
 
@@ -125,7 +141,7 @@ def register_tools(mcp: FastMCP) -> None:
                 "total_questions_found": 0,
                 "questions": [],
             }
-        return SearchEngine(await data()).get_company_questions_by_topic(company, topic)
+        return SearchEngine(await live_client.find_interviews(company=company)).get_company_questions_by_topic(company, topic)
 
     @mcp.tool()
     async def check_company_experience(company: str) -> Dict[str, Any]:
@@ -139,7 +155,7 @@ def register_tools(mcp: FastMCP) -> None:
                 "roles_available": [],
                 "authors": [],
             }
-        return SearchEngine(await data()).check_company_experience(company)
+        return SearchEngine(await live_client.find_interviews(company=company)).check_company_experience(company)
 
     @mcp.tool()
     async def get_interview(company: str, role: str) -> Optional[Dict[str, Any]]:

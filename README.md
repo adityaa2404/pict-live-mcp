@@ -155,7 +155,10 @@ fallback.
 The agentic crawler places discovered URLs into a separate priority frontier.
 Unknown and previously unparsed URLs are prioritized; `refresh_live_data` can
 also receive `priority_company` to prioritize that company's indexed URLs.
-Use `search_source_index` for compact persistent-projection search and
+Use `search_source_index` for compact persistent-projection search. When a
+company search misses, it verifies the company against PICT's directory,
+performs a bounded targeted crawl, indexes the resulting source pages, then
+retries before returning no results. Use
 `source_index_status` to inspect index/frontier connectivity.
 
 ## Exposed MCP tools
@@ -167,7 +170,7 @@ resume, inventory, and inspection tools through
 | Tool | Arguments | Description |
 |---|---|---|
 | `refresh_live_data` | `max_pages`, `run_id`, `priority_company` optional | Run a prioritized fresh crawl and return diagnostics. |
-| `search_source_index` | `query`, filters optional | Search compact persistent source projections. |
+| `search_source_index` | `query`, filters optional | Search compact persistent source projections; recover a missing company with a bounded targeted crawl. |
 | `source_index_status` | None | Report source-index and crawl-frontier backend status. |
 | `search_company` | `company` | Find current experiences for a company using exact, partial, or close matching. |
 | `get_candidate_interviews` | `candidate_name` | Find experiences authored by a candidate. |
