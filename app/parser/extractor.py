@@ -35,11 +35,11 @@ class ExtractorEngine:
         return node.get_text(" ", strip=True) if node else ""
 
     @staticmethod
-    def discover_company_urls(html: str, base_url: str) -> List[str]:
-        """Find company-detail pages whose directory cards advertise interviews."""
+    def discover_company_entries(html: str, base_url: str) -> List[dict]:
+        """Return company detail links with source-advertised interview counts."""
         soup = BeautifulSoup(html, "lxml")
         base_host = urlparse(base_url).netloc.casefold()
-        found: List[str] = []
+        found: List[dict] = []
         seen = set()
 
         for anchor in soup.select("a[href]"):
@@ -53,19 +53,56 @@ class ExtractorEngine:
             ):
                 continue
 
-            # The directory includes companies with zero experiences. Only
-            # follow cards that explicitly advertise one or more interviews.
             label = ExtractorEngine._text(anchor)
             count = re.search(r"\b([1-9]\d*)\s+interviews?\b", label, re.I)
             if not count:
                 continue
 
+            company_node = anchor.select_one("h1, h2, h3, h4, strong")
+            company = ExtractorEngine._text(company_node)
+            if not company:
+                lines = [
+                    line.strip()
+                    for line in anchor.get_text("\n", strip=True).splitlines()
+                    if line.strip()
+                ]
+                company = next(
+                    (
+                        line for line in lines
+                        if not re.search(
+                            r"\binterviews?\b|\bview details\b|\binterview campus\b",
+                            line,
+                            re.I,
+                        )
+                    ),
+                    path.rsplit("/", 1)[-1].replace("-", " ").title(),
+                )
+
             clean = href.split("#", 1)[0].split("?", 1)[0].rstrip("/")
-            if clean not in seen:
-                seen.add(clean)
-                found.append(clean)
+            if clean in seen:
+                continue
+            seen.add(clean)
+            found.append(
+                {
+                    "company": company,
+                    "url": clean,
+                    "expected_interviews": int(count.group(1)),
+                    "discovered_urls": [],
+                    "discovered_count": 0,
+                    "coverage_gap": int(count.group(1)),
+                    "coverage_attempts": 0,
+                }
+            )
 
         return found
+
+    @staticmethod
+    def discover_company_urls(html: str, base_url: str) -> List[str]:
+        """Backward-compatible company URL helper."""
+        return [
+            entry["url"]
+            for entry in ExtractorEngine.discover_company_entries(html, base_url)
+        ]
 
     @staticmethod
     def _label_values(soup: BeautifulSoup, label: str) -> List[str]:
@@ -234,11 +271,21 @@ class ExtractorEngine:
             return None
 
         soup = BeautifulSoup(html_content, "lxml")
-        title = ExtractorEngine._first_match(soup, ["h1"])
-        if not title:
+        # PICT's current article template intentionally has no h1: its visible
+        # article title is an h2, while the page title lives in <title>. Accept
+        # that template only when the article carries the known experience marker.
+        article = soup.find("article")
+        has_h1 = soup.find("h1") is not None
+        article_text = ExtractorEngine._text(article)
+        is_pict_article = bool(
+            article
+            and soup.find("header")
+            and re.search(r"\bInterview\s+Experience\b", article_text, re.I)
+        )
+        if not has_h1 and not is_pict_article:
             return None
 
-        body = soup.get_text("\n", strip=True)
+        body = (article or soup).get_text("\n", strip=True)
         (
             company,
             role,

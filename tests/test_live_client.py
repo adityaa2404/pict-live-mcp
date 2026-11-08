@@ -13,6 +13,7 @@ from app.services.live_client import (
     PICTLiveClient,
 )
 from app.services.search import SearchEngine
+from app.source_index import projection_from_interview
 
 
 PHONEPE_CURRENT_LAYOUT_HTML = """
@@ -83,6 +84,9 @@ class MemoryCache:
         self.get_calls.append(key)
         value = self.values.get(key)
         return deepcopy(value)
+
+    async def get_with_stale(self, key):
+        return await self.get(key), False
 
     async def set(self, key, value, ttl=None):
         saved = deepcopy(value)
@@ -313,8 +317,9 @@ async def test_partial_initial_crawl_caches_successful_records_for_short_ttl(mon
     interviews = await client.get_all_interviews()
 
     assert {item.company for item in interviews} == {"PhonePe", "Siemens"}
-    assert len(cache.set_calls) == 1
-    key, records, ttl = cache.set_calls[0]
+    data_writes = [call for call in cache.set_calls if call[0] == client.data_key]
+    assert len(data_writes) == 1
+    key, records, ttl = data_writes[0]
     assert key == client.data_key
     assert len(records) == 2
     assert ttl == PARTIAL_CACHE_TTL_SECONDS == 180
@@ -378,8 +383,9 @@ async def test_successful_crawl_uses_normal_configured_ttl(monkeypatch):
     interviews = await client.get_all_interviews()
 
     assert len(interviews) == 2
-    assert len(cache.set_calls) == 1
-    key, records, ttl = cache.set_calls[0]
+    data_writes = [call for call in cache.set_calls if call[0] == client.data_key]
+    assert len(data_writes) == 1
+    key, records, ttl = data_writes[0]
     assert key == client.data_key
     assert len(records) == 2
     assert ttl == settings.cache_ttl_seconds
@@ -404,5 +410,273 @@ async def test_repeated_calls_reuse_cached_partial_results_without_recrawling(mo
     assert second[0].company == "PhonePe"
     assert client._fetch.await_count == 2
     assert client.discover_urls.await_count == 1
-    assert len(cache.set_calls) == 1
-    assert cache.set_calls[0][2] == PARTIAL_CACHE_TTL_SECONDS
+    data_writes = [call for call in cache.set_calls if call[0] == client.data_key]
+    assert len(data_writes) == 1
+    assert data_writes[0][2] == PARTIAL_CACHE_TTL_SECONDS
+
+
+PICT_ARTICLE_TEMPLATE_HTML = """
+<html>
+  <head>
+    <title>UPTIQ Experience | The Interview Room</title>
+    <link rel="canonical" href="https://www.pict.live/single/mohit-patils-uptiq-experience">
+  </head>
+  <body>
+    <header><nav>PICT Live</nav></header>
+    <article>
+      <div>Share</div>
+      <div>MP</div>
+      <div>Interview Experience</div>
+      <a href="/profile/public/mohit-patil">Mohit Patil</a>
+      <div>UPTIQ</div>
+      <div>SDE</div>
+      <div>Company page</div>
+      <div>IT</div>
+      <div>2027</div>
+      <div>Saturday, September 26, 2026</div>
+      <div>77 reads</div>
+      <h3>Round 1: Online Assessment</h3>
+      <p>The assessment consisted of core subjects and two DSA questions.</p>
+      <ul><li>How would you generate all valid parentheses combinations?</li></ul>
+      <h3>Round 2: Technical Interview</h3>
+      <p>The interviewer discussed data structures and algorithms.</p>
+    </article>
+  </body>
+</html>
+"""
+
+
+def test_parser_extracts_modern_pict_article_without_h1_or_llm():
+    parsed = ExtractorEngine.parse_interview_page(
+        PICT_ARTICLE_TEMPLATE_HTML,
+        "https://www.pict.live/single/mohit-patils-uptiq-experience",
+    )
+
+    assert parsed is not None
+    assert parsed.company == "UPTIQ"
+    assert parsed.role == "SDE"
+    assert parsed.author == "Mohit Patil"
+    assert parsed.batch == "2027"
+    assert parsed.date == "Saturday, September 26, 2026"
+    assert parsed.reads == 77
+    assert len(parsed.rounds) == 2
+    assert "How would you generate all valid parentheses combinations?" in parsed.questions
+
+
+
+@pytest.mark.asyncio
+async def test_targeted_company_refresh_skips_fresh_sources(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.crawl_frontier import FrontierClaim
+
+    base = "https://www.pict.live"
+    company_url = f"{base}/companies/siemens"
+    fresh_url = f"{base}/single/siemens-fresh"
+    stale_url = f"{base}/single/siemens-stale"
+
+    directory = """
+    <html><body>
+      <a href="/companies/siemens">
+        <h2>Siemens</h2><span>2 Interviews</span><span>View Details</span>
+      </a>
+    </body></html>
+    """
+    company_page = f"""
+    <html><body>
+      <a href="{fresh_url}">Fresh Siemens experience</a>
+      <a href="{stale_url}">Stale Siemens experience</a>
+    </body></html>
+    """
+    pages = {
+        f"{base}/companies": directory,
+        company_url: company_page,
+        stale_url: LEGACY_SIEMENS_HTML,
+    }
+
+    async def fetch_cached(url):
+        if url not in pages:
+            raise AssertionError(f"Unexpected targeted fetch: {url}")
+        return pages[url]
+
+    class FakeSourceIndex:
+        def __init__(self):
+            self.observed = []
+            self.wait_calls = 0
+
+        async def observe_urls(self, urls, **kwargs):
+            self.observed.extend(urls)
+            return len(urls)
+
+        async def should_revisit(self, url):
+            return (url == stale_url, "stale" if url == stale_url else "fresh")
+
+        async def crawl_priority(self, url, requested_company=None):
+            return 1100 if url == stale_url else 100
+
+        async def index_interviews(self, interviews, **kwargs):
+            return {"created": len(interviews), "updated": 0, "unchanged": 0}
+
+        async def wait_for_search_indexing(self):
+            self.wait_calls += 1
+            return True
+
+    class FakeFrontier:
+        def __init__(self):
+            self.enqueue = AsyncMock()
+            self.claim_urls = AsyncMock(
+                return_value=[FrontierClaim(url=stale_url, priority=1100)]
+            )
+            self.complete = AsyncMock()
+            self.defer = AsyncMock()
+
+    fake_index = FakeSourceIndex()
+    fake_frontier = FakeFrontier()
+    client = PICTLiveClient()
+    monkeypatch.setattr(client, "_fetch_cached", AsyncMock(side_effect=fetch_cached))
+    monkeypatch.setattr("app.services.live_client.source_index", fake_index)
+    monkeypatch.setattr("app.crawl_frontier.crawl_frontier", fake_frontier)
+    monkeypatch.setattr(settings, "max_concurrent_tabs", 2)
+
+    result = await client.refresh_company_index("Siemens", max_pages=10)
+
+    assert result["urls_discovered"] == 2
+    assert result["urls_eligible"] == 1
+    assert result["urls_skipped_fresh"] == 1
+    assert result["pages_attempted"] == 1
+    assert result["records_indexed"] == 1
+    assert result["search_index_synchronized"] is True
+    fake_frontier.enqueue.assert_awaited_once()
+    assert fake_frontier.enqueue.await_args.args[0] == stale_url
+    fake_frontier.claim_urls.assert_awaited_once_with([stale_url], 1)
+    fake_frontier.complete.assert_awaited_once_with([stale_url])
+    assert fake_index.wait_calls == 1
+    assert stale_url in fake_index.observed and fresh_url in fake_index.observed
+
+
+@pytest.mark.asyncio
+async def test_indexed_projection_hydration_backfills_legacy_metadata(monkeypatch):
+    from app.models.schemas import Interview
+
+    url = "https://www.pict.live/single/phonepe-metadata-upgrade"
+    legacy_interview = Interview(
+        id="legacy-phonepe",
+        source_url=url,
+        company="PhonePe",
+    )
+    legacy_projection = projection_from_interview(
+        legacy_interview,
+        source_id="pict-live",
+    ).model_copy(update={"schema_version": 1})
+
+    class FakeSourceIndex:
+        def __init__(self):
+            self.indexed = []
+            self.wait_calls = 0
+
+        async def index_interviews(self, interviews, **kwargs):
+            self.indexed.extend(interviews)
+            return {"created": len(interviews), "updated": 0, "unchanged": 0}
+
+        async def wait_for_search_indexing(self):
+            self.wait_calls += 1
+            return True
+
+    fake_index = FakeSourceIndex()
+    client = PICTLiveClient()
+    monkeypatch.setattr(
+        client,
+        "_fetch_cached",
+        AsyncMock(return_value=PHONEPE_CURRENT_LAYOUT_HTML),
+    )
+    monkeypatch.setattr("app.services.live_client.source_index", fake_index)
+
+    loaded = await client.load_indexed_projections([legacy_projection])
+
+    assert len(loaded) == 1
+    assert loaded[0].company == "PhonePe"
+    assert loaded[0].author == "Harsh Lembhe"
+    assert loaded[0].date == "Saturday, September 5, 2026"
+    assert fake_index.indexed == loaded
+    assert fake_index.wait_calls == 1
+
+
+
+@pytest.mark.asyncio
+async def test_direct_experience_fetch_uses_and_updates_http_validators(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.services.live_client import PICTLiveClient
+
+    url = "https://www.pict.live/single/conditional-experience"
+    cached_html = "<html><body>Cached experience HTML</body></html>"
+    registry = SimpleNamespace(etag='"v4"', last_modified="Sun, 08 Nov 2026 12:00:00 GMT")
+    cache_set = AsyncMock()
+    fetch_response = AsyncMock(
+        return_value=SimpleNamespace(
+            html=cached_html,
+            headers={"etag": '"v4"', "last-modified": registry.last_modified},
+            status_code=304,
+            transport="http_304",
+        )
+    )
+    get_registry = AsyncMock(return_value=registry)
+    update_validators = AsyncMock()
+    monkeypatch.setattr("app.services.live_client.cache_manager.get", AsyncMock(return_value=cached_html))
+    monkeypatch.setattr("app.services.live_client.cache_manager.set", cache_set)
+    monkeypatch.setattr("app.services.live_client.source_index.get_registry", get_registry)
+    monkeypatch.setattr("app.services.live_client.source_index.update_http_validators", update_validators)
+    monkeypatch.setattr("app.services.live_client.NavigationEngine.fetch_page_response", fetch_response)
+
+    result = await PICTLiveClient()._fetch(url)
+
+    assert result == cached_html
+    fetch_response.assert_awaited_once_with(
+        url,
+        request_headers={
+            "If-None-Match": '"v4"',
+            "If-Modified-Since": registry.last_modified,
+        },
+        not_modified_html=cached_html,
+    )
+    update_validators.assert_awaited_once_with(
+        url,
+        etag='"v4"',
+        last_modified=registry.last_modified,
+    )
+    cache_set.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_non_experience_fetch_does_not_create_interview_registry_entries(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.services.live_client import PICTLiveClient
+
+    url = "https://www.pict.live/companies"
+    html = "<html><body>Company directory page</body></html>"
+    get_registry = AsyncMock()
+    update_validators = AsyncMock()
+    monkeypatch.setattr("app.services.live_client.cache_manager.get", AsyncMock(return_value=None))
+    monkeypatch.setattr("app.services.live_client.cache_manager.set", AsyncMock())
+    monkeypatch.setattr(
+        "app.services.live_client.NavigationEngine.fetch_page_response",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                html=html,
+                headers={"etag": '"directory-v1"'},
+                status_code=200,
+                transport="http",
+            )
+        ),
+    )
+    monkeypatch.setattr("app.services.live_client.source_index.get_registry", get_registry)
+    monkeypatch.setattr("app.services.live_client.source_index.update_http_validators", update_validators)
+
+    result = await PICTLiveClient()._fetch(url)
+
+    assert result == html
+    get_registry.assert_not_awaited()
+    update_validators.assert_not_awaited()

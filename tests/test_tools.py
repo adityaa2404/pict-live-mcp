@@ -1,3 +1,5 @@
+from unittest.mock import AsyncMock
+
 import pytest
 from fastmcp import FastMCP
 
@@ -8,6 +10,8 @@ from app.parser.extractor import ExtractorEngine
 from app.services.compare import AnalyticsService
 from app.services.search import SearchEngine
 from app.services.summarizer import SummarizerService
+from app.source_index import projection_from_interview
+from app.tools import mcp_tools
 from app.tools.mcp_tools import register_tools
 
 
@@ -258,8 +262,138 @@ async def test_mcp_tools_register():
     names = set(tools)
     assert {
         "refresh_live_data",
+        "search_source_index",
+        "source_index_reconcile",
+        "get_interview_experience",
         "search_company",
         "get_interview",
         "search_keyword",
         "extract_questions",
     } <= names
+
+
+@pytest.mark.asyncio
+async def test_indexed_company_helper_hydrates_only_matching_projection(monkeypatch):
+    acme = Interview(
+        id="acme-1",
+        source_url="https://www.pict.live/single/acme",
+        company="Acme",
+        role="SDE",
+    )
+    siemens = Interview(
+        id="siemens-1",
+        source_url="https://www.pict.live/single/siemens",
+        company="Siemens",
+        role="Intern",
+    )
+    acme_projection = projection_from_interview(acme, source_id="pict-live")
+    siemens_projection = projection_from_interview(siemens, source_id="pict-live")
+
+    monkeypatch.setattr(
+        mcp_tools.source_index,
+        "has_projections",
+        AsyncMock(return_value=True),
+    )
+    monkeypatch.setattr(
+        mcp_tools.source_index,
+        "list_projections",
+        AsyncMock(return_value=[acme_projection, siemens_projection]),
+    )
+    loader = AsyncMock(return_value=[acme])
+    monkeypatch.setattr(mcp_tools.live_client, "load_indexed_projections", loader)
+    refresh = AsyncMock()
+    monkeypatch.setattr(mcp_tools.live_client, "refresh_company_index", refresh)
+
+    result = await mcp_tools._indexed_company_interviews("Acme")
+
+    assert result == [acme]
+    loader.assert_awaited_once_with([acme_projection])
+    refresh.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_indexed_company_helper_uses_bounded_recovery_on_company_miss(monkeypatch):
+    acme = Interview(
+        id="acme-1",
+        source_url="https://www.pict.live/single/acme",
+        company="Acme",
+        role="SDE",
+    )
+    acme_projection = projection_from_interview(acme, source_id="pict-live")
+
+    monkeypatch.setattr(
+        mcp_tools.source_index,
+        "has_projections",
+        AsyncMock(return_value=True),
+    )
+    monkeypatch.setattr(
+        mcp_tools.source_index,
+        "list_projections",
+        AsyncMock(side_effect=[[], [acme_projection]]),
+    )
+    refresh = AsyncMock(return_value={"records_indexed": 1})
+    monkeypatch.setattr(mcp_tools.live_client, "refresh_company_index", refresh)
+    loader = AsyncMock(return_value=[acme])
+    monkeypatch.setattr(mcp_tools.live_client, "load_indexed_projections", loader)
+
+    result = await mcp_tools._indexed_company_interviews("Acme")
+
+    assert result == [acme]
+    refresh.assert_awaited_once_with("Acme")
+    loader.assert_awaited_once_with([acme_projection])
+
+
+@pytest.mark.asyncio
+async def test_indexed_interview_id_helper_hydrates_one_source(monkeypatch):
+    interview = Interview(
+        id="acme-1",
+        source_url="https://www.pict.live/single/acme",
+        company="Acme",
+    )
+    projection = projection_from_interview(interview, source_id="pict-live")
+    monkeypatch.setattr(
+        mcp_tools.source_index,
+        "has_projections",
+        AsyncMock(return_value=True),
+    )
+    monkeypatch.setattr(
+        mcp_tools.source_index,
+        "get_by_interview_id",
+        AsyncMock(return_value=projection),
+    )
+    loader = AsyncMock(return_value=[interview])
+    monkeypatch.setattr(mcp_tools.live_client, "load_indexed_projections", loader)
+
+    result = await mcp_tools._indexed_interview_by_id("acme-1")
+
+    assert result == interview
+    loader.assert_awaited_once_with([projection])
+
+
+@pytest.mark.asyncio
+async def test_projection_metadata_upgrade_only_hydrates_legacy_projections(monkeypatch):
+    current = projection_from_interview(
+        Interview(
+            id="current-1",
+            source_url="https://www.pict.live/single/current",
+            company="Current",
+        ),
+        source_id="pict-live",
+    )
+    legacy = current.model_copy(update={"schema_version": 1})
+    monkeypatch.setattr(
+        mcp_tools,
+        "_ensure_index_seeded",
+        AsyncMock(),
+    )
+    monkeypatch.setattr(
+        mcp_tools.source_index,
+        "list_projections",
+        AsyncMock(return_value=[legacy, current]),
+    )
+    loader = AsyncMock(return_value=[])
+    monkeypatch.setattr(mcp_tools.live_client, "load_indexed_projections", loader)
+
+    await mcp_tools._ensure_projection_metadata()
+
+    loader.assert_awaited_once_with([legacy])

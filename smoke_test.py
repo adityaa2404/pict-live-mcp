@@ -5,7 +5,7 @@ from pprint import pprint
 from fastmcp import Client
 
 from main import mcp
-from app.browser.manager import browser_manager
+from app.browser.crawl4ai_runtime import crawl4ai_runtime
 
 
 async def main():
@@ -37,6 +37,16 @@ async def main():
                 "search_keyword",
                 "summarize_interview",
                 "extract_questions",
+                "pict_live_resume",
+                "placed27_refresh",
+                "placed27_resume",
+                "placed27_status",
+                "placed27_search",
+                "placed27_get_page",
+                "placed27_ask",
+                "placed27_inventory",
+                "placed27_list_pages",
+                "placed27_list_tables",
             }
 
             missing = expected - names
@@ -49,7 +59,10 @@ async def main():
             # Test 2: Force a fresh crawl of PICT Live
             print("\nRefreshing live PICT data...")
 
-            refresh = await client.call_tool("refresh_live_data")
+            refresh = await client.call_tool(
+                "refresh_live_data",
+                {"max_pages": 25},
+            )
 
             pprint(
                 refresh.data
@@ -76,7 +89,7 @@ async def main():
             print("\nSmoke test completed.")
 
     finally:
-        await browser_manager.close()
+        await crawl4ai_runtime.close()
 
 
 if __name__ == "__main__":
