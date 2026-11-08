@@ -37,7 +37,9 @@ class CacheManager:
             return None
 
         try:
-            redis_url = settings.cache_redis_url or settings.crawl_redis_url
+            # Cache data may be evicted; never silently place it in the
+            # durable crawl-frontier database when CACHE_REDIS_URL is absent.
+            redis_url = settings.cache_redis_url
             client = (
                 aioredis.from_url(
                     redis_url,
@@ -177,6 +179,7 @@ class CacheManager:
         client = await self._get_redis()
         return {
             "backend": "redis" if client is not None else "memory",
+            "configured": bool(settings.cache_redis_url),
             "fresh_memory_keys": len(self._memory_cache),
             "stale_memory_keys": len(self._memory_stale_cache),
         }

@@ -153,13 +153,22 @@ across MCP processes. Without it, local development uses an in-process
 fallback.
 
 The agentic crawler places discovered URLs into a separate priority frontier.
-Unknown and previously unparsed URLs are prioritized; `refresh_live_data` can
-also receive `priority_company` to prioritize that company's indexed URLs.
-Use `search_source_index` for compact persistent-projection search. When a
-company search misses, it verifies the company against PICT's directory,
-performs a bounded targeted crawl, indexes the resulting source pages, then
-retries before returning no results. Use
-`source_index_status` to inspect index/frontier connectivity.
+Configure `CRAWL_REDIS_URL` to a dedicated Redis/Upstash database with
+eviction disabled: pending URLs and active processing leases must not be
+evicted like cache entries. Configure `CACHE_REDIS_URL` separately to the
+evictable database used for HTML and query-result TTL data. The cache no
+longer silently reuses the frontier database when `CACHE_REDIS_URL` is
+unset; without an explicit cache URL it uses the local Redis host/database
+settings or its in-memory fallback.
+
+Unknown and previously unparsed URLs are prioritized; `refresh_live_data`
+can also receive `priority_company` to prioritize that company's indexed
+URLs. Use `search_source_index` for compact persistent-projection search.
+When an explicitly filtered company is absent from the index, the server
+verifies it against PICT's directory, performs a bounded freshness-aware
+targeted crawl, synchronizes Upstash Search when enabled, and retries before
+returning no results. Use `source_index_status` to inspect index, frontier,
+and cache backend connectivity and durability mode.
 
 ## Exposed MCP tools
 
@@ -206,7 +215,8 @@ resume, inventory, and inspection tools through
 - Crawl4AI 0.9.5 or newer (Chromium setup via `crawl4ai-setup`)
 - Ollama is optional for deterministic crawling and required for local-model fallback/QA
 - Redis 7 or newer is optional
-- SQLite is used for durable LangGraph checkpoints
+- SQLite stores LangGraph checkpoints locally; persist its data directory
+  across restarts, and use shared checkpoint storage for multi-instance deployments
 - An MCP-compatible client
 
 ## Local setup on Windows
@@ -298,7 +308,8 @@ See [`.env.example`](./.env.example):
 | `INDEX_KEY_PREFIX` | `pict-index:v1` | Namespace for source registry and page projections. |
 | `INDEX_SEARCH_NAME` | `pict_source_pages_v1` | Reserved Upstash Search index name. |
 | `INDEX_SEARCH_ENABLED` | `false` | Enables provider-specific Upstash Search setup when deployed. |
-| `CRAWL_REDIS_URL` | unset | Dedicated cache Redis/Upstash URL for the shared crawl frontier. |
+| `CRAWL_REDIS_URL` | unset | Dedicated non-evicting Redis/Upstash database for the shared crawl frontier and leases. |
+| `CACHE_REDIS_URL` | unset | Separate evictable Redis/Upstash database for HTML and query-result TTL caches. |
 | `CRAWL_KEY_PREFIX` | `pict-crawl:v1` | Namespace for frontier and URL leases. |
 | `CRAWL_LEASE_SECONDS` | `300` | Lease duration for a claimed crawl URL. |
 | `LOG_LEVEL` | `INFO` | Application log level. |

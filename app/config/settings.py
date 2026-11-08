@@ -62,7 +62,11 @@ class Settings(BaseSettings):
     index_key_prefix: str = Field(default="pict-index:v1", alias="INDEX_KEY_PREFIX")
     index_search_name: str = Field(default="pict_source_pages_v1", alias="INDEX_SEARCH_NAME")
     index_search_enabled: bool = Field(default=False, alias="INDEX_SEARCH_ENABLED")
+    # Durable shared crawl queue and processing leases. Configure a dedicated
+    # Redis/Upstash database with eviction disabled.
     crawl_redis_url: str | None = Field(default=None, alias="CRAWL_REDIS_URL")
+    # TTL cache database. This may use an eviction policy and must not be the
+    # same database as the durable frontier.
     cache_redis_url: str | None = Field(default=None, alias="CACHE_REDIS_URL")
     crawl_key_prefix: str = Field(default="pict-crawl:v1", alias="CRAWL_KEY_PREFIX")
     crawl_lease_seconds: int = Field(default=300, alias="CRAWL_LEASE_SECONDS")

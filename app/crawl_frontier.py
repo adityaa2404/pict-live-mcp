@@ -130,6 +130,13 @@ return values
                 self._memory[url] = max(priority, self._memory.get(url, 0))
                 del self._leases[url]
 
+    def _remember_claims(self, claims: list[FrontierClaim]) -> None:
+        """Keep the process-local fallback mirror aligned with Redis claims."""
+        expiry = time.monotonic() + max(1, settings.crawl_lease_seconds)
+        for claim in claims:
+            self._memory.pop(claim.url, None)
+            self._leases[claim.url] = (claim.priority, expiry)
+
     async def enqueue(self, url: str, priority: int) -> None:
         canonical_url = canonicalize_url(url)
         priority = max(1, int(priority))
@@ -162,10 +169,12 @@ return values
                     int(time.time()) + max(1, settings.crawl_lease_seconds),
                     self._claim_prefix(),
                 )
-                return [
+                claims = [
                     FrontierClaim(url=str(popped[index]), priority=max(1, int(-float(popped[index + 1]))))
                     for index in range(0, len(popped or []), 2)
                 ]
+                self._remember_claims(claims)
+                return claims
             except Exception as exc:
                 logger.warning("Crawl-frontier atomic claim failed ({}).", exc)
                 return []
@@ -198,10 +207,12 @@ return values
                     self._claim_prefix(),
                     *allowed,
                 )
-                return [
+                claims = [
                     FrontierClaim(url=str(popped[index]), priority=max(1, int(-float(popped[index + 1]))))
                     for index in range(0, len(popped or []), 2)
                 ]
+                self._remember_claims(claims)
+                return claims
             except Exception as exc:
                 self._redis = None
                 self._retry_at = time.monotonic() + max(1, settings.redis_retry_seconds)
@@ -235,6 +246,7 @@ return values
         for url in urls:
             canonical_url = canonicalize_url(url)
             self._leases.pop(canonical_url, None)
+            self._memory.pop(canonical_url, None)
             if client is not None:
                 try:
                     async with client.pipeline(transaction=True) as pipe:
@@ -263,6 +275,8 @@ return values
                 pass
         return {
             "backend": "redis" if client is not None else "memory",
+            "configured": bool(self._redis_url),
+            "durability": "shared_redis" if client is not None else "process_local",
             "pending": pending,
             "processing": processing,
             "reclaimed_expired": reclaimed,
