@@ -30,6 +30,14 @@ from app.utils.logger import logger
 INDEX_SCHEMA_VERSION = 1
 _WHITESPACE = re.compile(r"\s+")
 _NON_SLUG = re.compile(r"[^a-z0-9]+")
+_GENERIC_RETRIEVAL_QUERIES = {
+    "interview",
+    "interviews",
+    "experience",
+    "experiences",
+    "interview experience",
+    "interview experiences",
+}
 
 
 def utc_now() -> str:
@@ -59,6 +67,20 @@ def slugify(value: Optional[str]) -> Optional[str]:
 
 def _clean(value: Optional[str]) -> str:
     return _WHITESPACE.sub(" ", value or "").strip()
+
+
+def normalize_retrieval_query(value: str) -> str:
+    """Drop a generic request label that is not source-page evidence.
+
+    The PICT source projection represents an interview by its structured page
+    type, not by requiring the literal words ``interview experience`` inside
+    the extracted content.  With a company filter, those phrases mean "list
+    this company's records", whereas a topic such as ``system design`` is a
+    genuine content constraint.
+    """
+
+    cleaned = _clean(value)
+    return "" if cleaned.casefold() in _GENERIC_RETRIEVAL_QUERIES else cleaned
 
 
 class SourceProjection(BaseModel):
@@ -535,7 +557,8 @@ class SourceIndex:
         stored `page:*` documents and schema are intentionally compatible.
         """
 
-        limit = max(1, min(query.limit, 100))
+        effective_query = query.model_copy(update={"query": normalize_retrieval_query(query.query)})
+        limit = max(1, min(effective_query.limit, 100))
         client = await self._redis()
         generation = self._query_generation
         if client is not None:
@@ -543,7 +566,7 @@ class SourceIndex:
                 generation = int(await client.get(self._key("query-generation")) or 0)
             except Exception:
                 pass
-        query_payload = query.model_dump()
+        query_payload = effective_query.model_dump()
         query_payload["limit"] = limit
         cache_hash = hashlib.sha256(
             json.dumps({"generation": generation, **query_payload}, sort_keys=True).encode("utf-8")
@@ -554,10 +577,10 @@ class SourceIndex:
                 return [SourceProjection.model_validate(item) for item in cached]
             except Exception:
                 pass
-        matches = await self._search_upstash(client, query, limit) if client is not None else None
+        matches = await self._search_upstash(client, effective_query, limit) if client is not None else None
         if matches is None:
-            matches = [item for item in await self._all_projections() if self._matches_query(item, query)]
-        tokens = _clean(query.query).casefold().split()
+            matches = [item for item in await self._all_projections() if self._matches_query(item, effective_query)]
+        tokens = _clean(effective_query.query).casefold().split()
         matches.sort(
             key=lambda item: (
                 sum(item.searchable_text.casefold().count(token) for token in tokens),

@@ -10,7 +10,7 @@ from app.services.live_client import live_client
 from app.services.placed27_client import placed27_client
 from app.services.search import SearchEngine
 from app.services.summarizer import SummarizerService
-from app.source_index import SourceIndexQuery, source_index
+from app.source_index import SourceIndexQuery, normalize_retrieval_query, source_index
 
 
 def _date_key(value: Optional[str]) -> datetime:
@@ -22,6 +22,21 @@ def _date_key(value: Optional[str]) -> datetime:
         except ValueError:
             continue
     return datetime.min
+
+
+def _source_card(item: Any) -> Dict[str, Any]:
+    """Keep discovery responses small; fetch full text only by source URL."""
+    return {
+        "source_url": item.source_url,
+        "company": item.company,
+        "role": item.role,
+        "role_family": item.role_family,
+        "employment_type": item.employment_type,
+        "batch": item.batch,
+        "branch": item.branch,
+        "technologies": item.technologies,
+        "last_checked_at": item.last_checked_at,
+    }
 
 
 def register_tools(mcp: FastMCP) -> None:
@@ -57,12 +72,13 @@ def register_tools(mcp: FastMCP) -> None:
         limit: int = 10,
         recover_on_miss: bool = True,
     ) -> Dict[str, Any]:
-        """Find PICT interview experiences from the durable index.
+        """Find PICT interview experiences as compact, answer-ready cards.
 
         Pass ``company`` whenever known. On an index miss this automatically
         performs a bounded, company-targeted discovery/crawl, indexes those
-        source pages, and retries before reporting no matches. Results retain
-        the public source URL; they are not invented summaries.
+        source pages, and retries before reporting no matches. Use
+        ``get_interview_experience`` with a returned source URL only when
+        rounds, questions, tips, or other full details are needed.
         """
         search_query = SourceIndexQuery(
             query=query,
@@ -83,11 +99,44 @@ def register_tools(mcp: FastMCP) -> None:
             results = await source_index.search(search_query)
         return {
             "query": query,
+            "applied_query": normalize_retrieval_query(query),
             "company": company,
             "total": len(results),
             "recovery": recovery,
-            "results": [item.model_dump() for item in results],
+            "results": [_source_card(item) for item in results],
         }
+
+    @mcp.tool()
+    async def get_interview_experience(source_url: str) -> Dict[str, Any]:
+        """Fetch one full PICT experience by a URL returned from index search.
+
+        This is intentionally the second retrieval step. It prevents broad
+        search from returning huge page payloads or requiring clients to parse
+        temporary JSON files just to list matching experiences.
+        """
+        if not source_url.strip():
+            return {"error": "source_url is required."}
+        projection = await source_index.get(source_url)
+        if projection is None:
+            return {"error": "Source URL is not in the PICT index.", "source_url": source_url}
+        try:
+            from app.parser.extractor import ExtractorEngine
+
+            item = ExtractorEngine.parse_interview_page(
+                await live_client._fetch_cached(projection.source_url), projection.source_url
+            )
+        except Exception as exc:
+            return {
+                "error": "Could not load indexed source.",
+                "source_url": projection.source_url,
+                "detail": str(exc)[:500],
+            }
+        if item is None:
+            return {
+                "error": "Indexed source no longer contains extractable interview data.",
+                "source_url": projection.source_url,
+            }
+        return item.model_dump()
 
     @mcp.tool()
     async def source_index_status() -> Dict[str, Any]:

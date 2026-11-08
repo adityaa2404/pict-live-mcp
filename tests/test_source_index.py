@@ -3,7 +3,13 @@ from __future__ import annotations
 import pytest
 
 from app.models.schemas import Interview, RoundDetail
-from app.source_index import SourceIndex, SourceIndexQuery, canonicalize_url, projection_from_interview
+from app.source_index import (
+    SourceIndex,
+    SourceIndexQuery,
+    canonicalize_url,
+    normalize_retrieval_query,
+    projection_from_interview,
+)
 
 
 def make_interview(*, question: str = "Explain deadlock and its prevention.") -> Interview:
@@ -104,6 +110,19 @@ async def test_persistent_projection_search_filters_company_and_canonical_role()
         )
     )
 
+    assert [item.company for item in matches] == ["Siemens"]
+
+
+@pytest.mark.asyncio
+async def test_company_listing_ignores_generic_interview_experience_label():
+    index = SourceIndex(redis_url="", prefix="test-index")
+    await index.upsert(projection_from_interview(make_interview(), source_id="pict-live"))
+
+    matches = await index.search(
+        SourceIndexQuery(query="interview experience", company_slug="Siemens")
+    )
+
+    assert normalize_retrieval_query("interview experience") == ""
     assert [item.company for item in matches] == ["Siemens"]
 
 

@@ -258,6 +258,8 @@ async def test_mcp_tools_register():
     names = set(tools)
     assert {
         "refresh_live_data",
+        "search_source_index",
+        "get_interview_experience",
         "search_company",
         "get_interview",
         "search_keyword",
