@@ -1,650 +1,490 @@
 # PICT Live MCP Server
 
-An independent hobby project that exposes the public PICT Interview Room
-([pict.live](https://www.pict.live)) through the Model Context Protocol (MCP).
-It lets an MCP client such as VS Code Copilot Chat search and inspect current
-public interview experiences without maintaining a hardcoded interview
-dataset.
+An independent Python MCP server for searching public PICT interview experiences and crawling the public Placed-27 placement-information site. It exposes **30 MCP tools** through FastMCP over stdio and combines source-aware retrieval with stateful LangGraph crawling workflows.
 
-## Important attribution and disclaimer
+The project is designed around backend engineering concerns: tool interfaces, bounded crawling, durable work queues, source indexing, checkpointed workflows, retry and recovery paths, and observable coverage reports.
 
-This project is not owned, operated, sponsored, or endorsed by PICT or
-pict.live.
+> **Project status and attribution**
+>
+> This is an independent hobby/learning project. It is not owned, operated, sponsored, or endorsed by PICT or pict.live. Interview experiences, questions, profile details, comments, company names, branding, and other source content belong to pict.live and the people who published them. The project does not claim ownership of that content.
+>
+> Treat each original source page as authoritative. Follow the source site's terms, robots.txt rules, usage policies, and applicable laws. Interview experiences are personal reports, not official company statements or guarantees about future interview processes.
 
-All interview experiences, questions, answers, profile information, comments,
-company names, branding, and other source content belong to **pict.live and
-the users who posted that content**. This repository does not claim ownership
-of that data. It only provides a hobby-built MCP integration that reads
-publicly available pages from pict.live at runtime.
+## At a glance
 
-Please treat pict.live as the source of truth and follow its terms, usage
-policies, and applicable laws when running this project. The project author is
-not responsible for the accuracy, availability, completeness, or continued
-publication of any source content. Interview experiences are personal reports,
-not official company statements or guarantees about an interview process.
+| Area | Implementation |
+|---|---|
+| MCP runtime | FastMCP, stdio transport |
+| Exposed capabilities | **30 tools**: 21 PICT Live + 9 Placed-27 |
+| Workflow orchestration | LangGraph state graphs |
+| Browser and HTTP fetching | Shared Crawl4AI runtime, Playwright/Chromium, HTTPX |
+| PICT data extraction | Deterministic HTML parser and Pydantic models |
+| Placed-27 extraction | Generic page extraction: text, headings, links, tables, JSON-LD |
+| Search | Persistent source projections and BM25 retrieval |
+| Durable crawl queue | Redis-backed priority frontier with leases |
+| Source index | Redis-backed URL registry and searchable projections; optional Upstash Search integration |
+| Workflow checkpoints | SQLite through LangGraph checkpointing |
+| Cache | Redis TTL cache when configured; in-memory fallback |
+| Optional local model | Ollama through LangChain; no hosted-model fallback is configured |
 
-## What this server does
+## What the server does
 
-The server:
+The server has two source workflows:
 
-1. Starts a Python FastMCP server over stdio.
-2. Discovers public interview URLs from the pict.live sitemap, home/feed pages,
-   and company directory pages.
-3. Fetches static pages over HTTP first, subject to robots.txt and per-host
-   request spacing; uses shared Crawl4AI Chromium for JavaScript-dependent pages.
-4. Extracts interview, round, question, profile, and comment fields from the
-   returned HTML.
-5. Validates the extracted records with Pydantic models.
-6. Caches the live index using Redis when available, with an in-memory TTL
-   fallback.
-7. Provides search, analytics, profile, question, and source-grounded
-   summarization tools through MCP.
+### PICT Live
 
-The server does not invent missing source values. If a value is not available
-on the source page, it remains absent or `null` in the returned data.
+The PICT workflow discovers public experience URLs, checks source freshness, prioritizes URLs, processes bounded crawl batches, extracts interview metadata, indexes successful records, and reports crawl coverage.
+
+The deterministic parser is the primary extraction path. When enabled, a local Ollama fallback may attempt metadata extraction for pages rejected by the deterministic parser. The fallback is bounded and its extracted fields must be supported by source evidence; it is not intended to invent interview rounds, questions, or outcomes.
+
+PICT Live data tools search compact indexed projections first. A client can request a compact result list and then fetch a selected full experience when round details, questions, or comments are needed.
+
+### Placed-27
+
+The Placed-27 workflow crawls a configurable same-host site using LangGraph. It discovers navigation and sitemap URLs, processes pages under a page budget, expands the frontier, retries failed pages, and records a coverage report.
+
+The generic extractor preserves source-visible page content such as text, headings, links, HTML tables, and JSON-LD. Optional local Ollama enrichment can classify and summarize eligible pages and extract evidence-backed facts. BM25 search and local-model question answering operate over the indexed page content.
+
+The Placed-27 tools do not assume undocumented placement, salary, student, eligibility, or company fields. They expose what the source pages actually contain.
 
 ## Architecture
+
 ~~~mermaid
 flowchart TD
-    subgraph Client["MCP Client"]
-        VSCode["VS Code Copilot Chat"]
-        Config[".mcp.json"]
-    end
-    subgraph Runtime["Python MCP Runtime"]
-        Stdio["stdio transport"]
-        FastMCP["FastMCP server"]
-        Tools["Registered MCP tools"]
-        LiveClient["PICTLiveClient"]
-        Search["SearchEngine"]
-        Analytics["AnalyticsService"]
-        Summary["SummarizerService"]
-        Models["Pydantic schemas"]
-    end
-    subgraph Crawl["Crawling and Parsing"]
-        Navigation["NavigationEngine"]
-        Browser["Shared Crawl4AI runtime"]
-        Chromium["Playwright Chromium"]
-        Extractor["ExtractorEngine"]
-    end
-    subgraph Cache["Cache Layer"]
-        CacheManager["CacheManager"]
-        Redis[("Redis 7")]
-        Memory[("In-memory TTL cache")]
-    end
-    subgraph Source["Public Source"]
-        PictLive["pict.live"]
+    Client["MCP client<br/>VS Code / other MCP host"] -->|stdio| MCP["FastMCP server"]
+    MCP --> Tools["30 registered MCP tools"]
+
+    Tools --> PICT["PICT Live service"]
+    Tools --> P27["Placed-27 service"]
+
+    subgraph PICTFlow["PICT Live LangGraph workflow"]
+        PDiscover["Discover permitted URLs"]
+        PFrontier["Prioritize and claim URLs"]
+        PCrawl["Fetch in bounded batches"]
+        PParse["Deterministic extraction"]
+        PFallback["Optional local LLM fallback"]
+        PIndex["Update source projections"]
+        PReport["Coverage and failure report"]
+        PDiscover --> PFrontier --> PCrawl --> PParse --> PFallback --> PIndex --> PReport
     end
 
-    VSCode -->|"MCP messages"| Stdio
-    Config -->|"launches"| Stdio
-    Stdio -->|"starts"| FastMCP
-    FastMCP -->|"registers"| Tools
-    Tools -->|"delegates"| LiveClient
-    Tools -->|"searches"| Search
-    Tools -->|"calculates"| Analytics
-    Tools -->|"summarizes"| Summary
-    LiveClient -->|"returns models"| Models
-    LiveClient -->|"uses"| CacheManager
-    LiveClient -->|"fetches through"| Navigation
-    Navigation -->|"opens bounded pages"| Browser
-    Browser -->|"renders"| Chromium
-    Chromium -->|"HTTPS requests"| PictLive
-    Navigation -->|"passes HTML"| Extractor
-    Extractor -->|"validates"| Models
-    CacheManager -->|"preferred"| Redis
-    CacheManager -.->|"fallback"| Memory
+    subgraph P27Flow["Placed-27 LangGraph workflow"]
+        DDiscover["Discover root, links and sitemap"]
+        DCrawl["Crawl bounded batches"]
+        DExpand["Expand frontier"]
+        DRecover["Retry failed pages"]
+        DAssess["Assess pages"]
+        DEnrich["Optional local LLM enrichment"]
+        DCoverage["Coverage report"]
+        DDiscover --> DCrawl --> DExpand --> DRecover --> DAssess --> DEnrich --> DCoverage
+    end
+
+    PICT --> PDiscover
+    P27 --> DDiscover
+
+    PCrawl --> Runtime["Shared HTTP-first Crawl4AI runtime"]
+    DCrawl --> Runtime
+    Runtime --> Source["Public websites"]
+
+    PIndex --> Index[("Redis SourceIndex")]
+    PFrontier --> Frontier[("Redis CrawlFrontier")]
+    Tools --> Cache[("TTL cache: Redis or memory")]
+    PDiscover --> Checkpoint[("SQLite LangGraph checkpoints")]
+    DDiscover --> Checkpoint
 ~~~
 
+The diagram is a logical view. The PICT and Placed-27 graphs have their own state and workflow nodes, while sharing the browser runtime and configured infrastructure components.
 
-### Technology Stack Summary
+## Agentic crawling and backend design
 
-| Layer | Technology | Version | Purpose |
-|---|---|---|---|
-| MCP runtime | Python | 3.12 container and CI target | Runs the server process |
-| MCP framework | FastMCP | 2.x | Registers tools and serves stdio MCP |
-| HTTP fetch | HTTPX | 0.27 or newer | Fetches server-rendered HTML before browser fallback |
-| Browser automation | Crawl4AI AsyncWebCrawler + Chromium | 0.9.5 or newer | Renders JavaScript-dependent public pages |
-| HTML parsing | BeautifulSoup and lxml | 4.12 and 5.x or newer | Discovers URLs and extracts fields |
-| Data validation | Pydantic | 2.10 or newer | Validates interview and result models |
-| Search | rank-bm25 | 0.2 or newer | Ranks keyword searches |
-| Cache | Redis | 7 Alpine in Compose | Stores TTL JSON data |
-| Fallback cache | Python memory | Runtime local | Keeps data available if Redis is unavailable |
-| Configuration | pydantic-settings and dotenv | 2.7 and 1.0 or newer | Loads environment configuration |
+### 1. LangGraph orchestration
 
-### How data is fetched
+Both crawling workflows are represented as LangGraph state graphs rather than one long synchronous scraping loop.
 
-The live crawl is implemented in
-[`app/services/live_client.py`](./app/services/live_client.py):
+The workflows maintain state such as discovered URLs, crawl progress, extracted documents or records, failures, recovery attempts, and coverage metrics. Each run receives a run ID that is used to identify its checkpoint thread.
 
-- The configured base URL defaults to `https://www.pict.live`.
-- Sitemap discovery starts at `/sitemap.xml` and follows same-host sitemap
-  indexes.
-- The server also checks the public home page, `/feed`, and `/companies`
-  pages for experience links.
-- Company directory links that advertise interviews are opened to find
-  additional experience pages.
-- Only same-host URLs are allowed. Navigation outside the configured
-  pict.live host is rejected.
-- `CrawlPolicy` checks robots.txt, applies a descriptive User-Agent, serializes
-  requests per host, and observes Crawl-delay, Request-rate, and Retry-After.
-- The shared runtime tries static HTTP responses first and uses Crawl4AI/Chromium
-  when a response is a JavaScript shell or the HTTP transport is unavailable.
-- PICT interview-detail pages retain ETag and Last-Modified validators in the
-  durable source registry; conditional requests can reuse cached HTML on HTTP 304.
-- `ExtractorEngine` parses the HTML with BeautifulSoup and lxml.
-- Extracted values are validated as `Interview`, `RoundDetail`, `Profile`,
-  and `Comment` models in
-  [`app/models/schemas.py`](./app/models/schemas.py).
-- A normal request uses the cached index when available. The
-  `refresh_live_data` tool forces a fresh crawl.
+The PICT Live workflow includes discovery, URL scheduling, bounded crawling, deterministic parsing, optional local-model fallback for eligible parser rejections, recovery, and coverage reporting.
 
-### Caching
+The Placed-27 workflow includes root and sitemap discovery, batch crawling, frontier expansion, failed-page recovery, assessment, optional local-model enrichment, and coverage reporting.
 
-[`CacheManager`](./app/cache/manager.py) prefers Redis for shared TTL JSON
-cache data. It always keeps a local in-memory copy so the server can continue
-using previously loaded data when Redis is unavailable. Redis is optional for
-local development; without it, the in-memory fallback is used.
+### 2. Redis-backed CrawlFrontier
 
-The crawler uses bounded concurrency and caching to avoid repeatedly fetching
-the same public pages. It is not a mirror or a permanent archive of pict.live.
+The crawl frontier is separate from the content cache and the source index.
 
-### Persistent source index and frontier
+It stores prioritized URLs and tracks claimed work using processing leases. Claims are performed atomically in Redis. Expired claims can be reclaimed and returned to the pending frontier, allowing interrupted work to become eligible for processing again.
 
-The optional persistent source index stores canonical source URLs, freshness,
-extraction status, content fingerprints, and compact searchable projections.
-It does not retain permanent copies of page HTML. Configure `INDEX_REDIS_URL`
-with a dedicated, eviction-disabled Upstash/Redis database to share this index
-across MCP processes. Without it, local development uses an in-process
-fallback.
+Configure a dedicated, persistent Redis/Upstash database through **CRAWL_REDIS_URL**. Use a no-eviction policy because pending URLs and active leases are operational state, not disposable cache entries.
 
-The agentic crawler places discovered URLs into a separate priority frontier.
-Configure `CRAWL_REDIS_URL` to a dedicated Redis/Upstash database with
-eviction disabled: pending URLs and active processing leases must not be
-evicted like cache entries. Configure `CACHE_REDIS_URL` separately to the
-evictable database used for HTML and query-result TTL data. The cache no
-longer silently reuses the frontier database when `CACHE_REDIS_URL` is
-unset; without an explicit cache URL it uses the local Redis host/database
-settings or its in-memory fallback.
+When a persistent Redis URL is not configured or Redis is unavailable, the implementation can fall back to process-local in-memory state. That fallback is useful for development, but it does not provide shared durability across processes.
 
-Unknown and previously unparsed URLs are prioritized; `refresh_live_data`
-can also receive `priority_company` to prioritize that company's indexed
-URLs. Use `search_source_index` for compact persistent-projection search.
-When an explicitly filtered company is absent from the index, the server
-verifies it against PICT's directory, performs a bounded freshness-aware
-targeted crawl, synchronizes Upstash Search when enabled, and retries before
-returning no results. Use `source_index_status` to inspect index, frontier,
-and cache backend connectivity and durability mode.
+### 3. Persistent SourceIndex
 
-The original candidate, role, technology, keyword, company-analytics, and
-interview-ID tools now query compact source projections first. Full experience
-pages are fetched only for the selected records that require round details,
-questions, or comments. Existing v1 projections are upgraded with author,
-date, and interview-ID metadata the first time a metadata-dependent tool is
-used; successfully upgraded records are written back as v2 projections.
+The SourceIndex stores compact metadata projections for canonical source URLs, not a permanent archive of complete source HTML.
+
+The projections support company, role, batch, employment type, technology, and keyword-oriented retrieval. The source registry tracks observations such as freshness, content fingerprints, extraction status, and HTTP validators.
+
+The index can be configured with a separate Redis/Upstash database using **INDEX_REDIS_URL**. Optional Upstash Search integration can be enabled with **INDEX_SEARCH_ENABLED** where that service is available.
+
+Use **search_source_index** for compact PICT Live discovery and **source_index_status** to inspect the configured index, frontier, cache, and runtime state. **source_index_reconcile** repairs derived mappings from the durable page projections.
+
+### 4. LangGraph checkpoint persistence
+
+LangGraph checkpoints are stored in SQLite by default. The path is configured through **LANGGRAPH_CHECKPOINT_DB** and defaults to:
+
+    data/checkpoints/langgraph.sqlite3
+
+The PICT Live and Placed-27 resume tools accept a run ID and use the corresponding workflow checkpoint. Keep the checkpoint database between process restarts when a run must be resumed. The database is runtime state and should not be committed to Git.
+
+SQLite persistence proves that graph state can be recovered; it does not by itself prove that a crawl has finished or that a source was successfully reachable. Check the run's coverage report and source-access status as well.
+
+### 5. Separate cache
+
+The TTL cache is an optimization for HTML and query results. It is intentionally separate from both the durable source index and the crawl frontier.
+
+Configure **CACHE_REDIS_URL** for a separate evictable Redis database. If no cache URL is configured, the application can use the local Redis host/database configuration or an in-memory fallback, depending on the runtime settings.
+
+Do not point the cache, source-index, and crawl-frontier variables at the same Redis database with incompatible eviction requirements.
 
 ## Exposed MCP tools
 
-The server exposes the original 16 PICT Live tools plus agentic crawl,
-resume, inventory, and inspection tools through
-[`app/tools/mcp_tools.py`](./app/tools/mcp_tools.py).
+The current server registers **30 tools** in [app/tools/mcp_tools.py](./app/tools/mcp_tools.py). The list below follows the actual tool registrations rather than the older README inventory.
 
-| Tool | Arguments | Description |
-|---|---|---|
-| `refresh_live_data` | `max_pages`, `run_id`, `priority_company` optional | Run a prioritized fresh crawl and return diagnostics. |
-| `search_source_index` | `query`, filters optional | Search compact persistent source projections; recover a missing company with a bounded targeted crawl. |
-| `source_index_status` | None | Report source-index and crawl-frontier backend status. |
-| `source_index_reconcile` | None | Repair derived URL, company, interview-ID, and registry mappings from durable page projections. |
-| `search_company` | `company` | Find current experiences for a company using exact, partial, or close matching. |
-| `get_candidate_interviews` | `candidate_name` | Find experiences authored by a candidate. |
-| `get_company_questions_by_topic` | `company`, `topic` | Return source questions matching a company and topic. |
-| `check_company_experience` | `company` | Check whether the live index contains a company and report roles and authors. |
-| `get_interview` | `company`, `role` | Return the newest matching interview for the requested company and role; it does not return an unrelated fallback. |
-| `get_profile` | `username_or_email` | Build a candidate profile from live indexed source records and a public profile page when available. |
-| `get_comments` | `interview_id` | Return comments parsed from one live experience. |
-| `search_role` | `role` | Search current experiences by role. |
-| `search_technology` | `tech` | Search technologies, topics, round names, descriptions, and tips. |
-| `compare_interviews` | `company_a`, `company_b` | Compare observed experience counts, average rounds, and available topics. |
-| `latest_experiences` | `limit` optional | Return the newest indexed experiences, capped at 100 results. |
-| `company_statistics` | `company` | Calculate observed statistics for a company. Unknown fields remain unavailable rather than being guessed. |
-| `search_keyword` | `query` | Run BM25 keyword search over indexed source content. |
-| `summarize_interview` | `interview_id` | Produce a deterministic summary based only on extracted rounds, tips, and questions. |
-| `extract_questions` | `interview_id` | Return questions extracted from one current experience. |
+### PICT Live — 21 tools
 
-### Tool behavior and data correctness
+| # | Tool | Arguments | Purpose |
+|---:|---|---|---|
+| 1 | **refresh_live_data** | max_pages, run_id, priority_company | Start a checkpointed PICT Live crawl; optionally prioritize a company and return the crawl report and run ID. |
+| 2 | **search_source_index** | query; optional company, role_family, employment_type, batch, limit, recover_on_miss | Search compact persistent experience projections. A company-scoped miss can trigger bounded targeted recovery when enabled. |
+| 3 | **get_interview_experience** | source_url | Fetch the full indexed experience for a source URL, including its detailed extracted content. |
+| 4 | **source_index_status** | none | Report SourceIndex, CrawlFrontier, cache, runtime metrics, and the latest PICT crawl report. |
+| 5 | **source_index_reconcile** | none | Repair derived source-index mappings from durable page projections. |
+| 6 | **pict_live_resume** | run_id | Resume a checkpointed PICT Live crawl using its run ID. |
+| 7 | **search_company** | company | Search PICT Live experiences for a company. |
+| 8 | **get_candidate_interviews** | candidate_name | Find indexed experiences authored by a candidate. |
+| 9 | **get_company_questions_by_topic** | company, topic | Return questions matching both the requested company and topic. |
+| 10 | **check_company_experience** | company | Check whether a company appears in the indexed experience data and return observed roles/authors. |
+| 11 | **get_interview** | company, role | Find the newest experience matching the requested company and role; does not substitute an unrelated role. |
+| 12 | **get_profile** | username_or_email | Build a candidate profile from available live/indexed source data. |
+| 13 | **get_comments** | interview_id | Return comments associated with an indexed experience. |
+| 14 | **search_role** | role | Search indexed experiences by role. |
+| 15 | **search_technology** | tech | Search technology/topic content, including extracted round and tip text. |
+| 16 | **compare_interviews** | company_a, company_b | Compare two companies using observed interview-experience data. |
+| 17 | **latest_experiences** | optional limit | Return the newest indexed experiences. |
+| 18 | **company_statistics** | company | Calculate statistics from observed experiences for a company. |
+| 19 | **search_keyword** | query | Run BM25 keyword ranking over indexed source content. |
+| 20 | **summarize_interview** | interview_id | Produce a deterministic, source-grounded summary of one experience. |
+| 21 | **extract_questions** | interview_id | Return questions extracted from one experience. |
 
-- Search and analytics operate only on records observed from pict.live.
-- `get_interview` requires the requested company and role to match; it does
-  not silently substitute another role.
-- `summarize_interview` is source-grounded and deterministic. It does not
-  generate an invented outcome, recommendation, difficulty, or offer result.
-- Offer rates, difficulty, CGPA, dates, roles, and other fields are reported
-  only when supported by the live source data.
-- Empty or invalid required inputs return the tool's documented empty or error
-  response rather than causing an unrelated search.
+### Placed-27 — 9 tools
+
+| # | Tool | Arguments | Purpose |
+|---:|---|---|---|
+| 22 | **placed27_refresh** | optional force, max_pages, run_id | Start a checkpointed Placed-27 crawl and index a bounded set of pages. |
+| 23 | **placed27_resume** | run_id | Resume an interrupted Placed-27 workflow using its checkpoint. |
+| 24 | **placed27_status** | none | Report the Placed-27 index and local LLM configuration/status. |
+| 25 | **placed27_search** | query; optional limit | Search indexed Placed-27 page content with BM25 and return source URLs/snippets. |
+| 26 | **placed27_get_page** | path_or_url | Retrieve one page from the configured Placed-27 host. |
+| 27 | **placed27_ask** | question; optional limit | Answer from retrieved Placed-27 pages using local Ollama and return source URLs. |
+| 28 | **placed27_inventory** | optional refresh_first | Inspect indexed site structure, routes, page types, HTML tables, and JSON-LD types. |
+| 29 | **placed27_list_pages** | optional limit, path_prefix | List indexed pages with route, title, headings, and structured-data metadata. |
+| 30 | **placed27_list_tables** | path_or_url | Inspect HTML tables and observed columns on a specific page. |
+
+Tool count is based on the 30 functions decorated with **@mcp.tool()** in the current registration module. Internal Python functions, LangGraph nodes, parser helpers, and MCP server resources are not included in that count.
+
+## Data retrieval patterns
+
+### PICT Live: search first, fetch details second
+
+For efficient use, start with **search_source_index** when looking for experiences. It returns compact cards containing fields such as source URL, company, role, role family, employment type, batch, branch, technologies, and last-check time.
+
+Call **get_interview_experience** with a returned source URL when the full experience is needed. This two-step pattern avoids returning large page payloads for broad searches.
+
+### Placed-27: crawl, inspect, then query
+
+For a new or changed Placed-27 source, call **placed27_refresh** with a bounded page budget. Use **placed27_inventory**, **placed27_list_pages**, and **placed27_list_tables** to understand what the site actually publishes. Then use **placed27_search** or **placed27_ask** for retrieval over indexed content.
+
+### Source-grounded outputs
+
+The tools should report observed data, not invent missing fields. Unknown values should remain absent, null, or explicitly unavailable. Interview experiences are user-submitted accounts and should be read with that context.
+
+## Responsible crawling and source availability
+
+The crawler respects the configured source policy:
+
+- It uses a descriptive User-Agent.
+- It checks robots.txt and does not intentionally fetch paths disallowed for the crawler.
+- It restricts navigation to the configured source host.
+- It applies per-host request spacing and observes applicable Crawl-delay, Request-rate, and Retry-After information.
+- It uses bounded concurrency and retries transient fetch failures within configured limits.
+- HTTP is attempted before using the shared Crawl4AI/Chromium browser path when appropriate.
+
+**A source being down or disallowing crawling is not evidence that the parser works or fails.** If discovery is blocked and zero URLs are discovered, the workflow has not meaningfully tested extraction. Inspect the discovery report, access-policy messages, and coverage fields before interpreting a zero-record result.
+
+The crawler must not bypass robots.txt restrictions, access controls, or source-site policies. When a source does not permit automated access, use an authorized API/feed or obtain permission rather than trying to evade the restriction.
 
 ## Requirements
 
-- Python 3.12 or newer
-- Crawl4AI 0.9.5 or newer (Chromium setup via `crawl4ai-setup`)
-- Ollama is optional for deterministic crawling and required for local-model fallback/QA
-- Redis 7 or newer is optional
-- SQLite stores LangGraph checkpoints locally; persist its data directory
-  across restarts, and use shared checkpoint storage for multi-instance deployments
-- An MCP-compatible client
+- Python 3.12 or newer.
+- An MCP-compatible client.
+- Dependencies from **requirements.txt**.
+- Crawl4AI browser setup for browser-backed fetching.
+- Redis 7 or compatible Redis/Upstash services for shared durable index/frontier/cache backends. Redis is optional for local development.
+- SQLite for local LangGraph checkpoints.
+- Ollama only when using local-model QA or optional enrichment/fallback.
 
-## Local setup on Windows
+## Local setup
 
-From PowerShell:
+### Windows PowerShell
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+From the repository root:
+
+~~~powershell
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
 crawl4ai-setup
 python main.py
-```
+~~~
 
-The server uses stdio, so it normally stays running as a child process of the
-MCP client rather than exposing an HTTP port.
+The server uses stdio. It is normally launched and managed by an MCP client, rather than run as a public HTTP service.
 
 ### VS Code MCP configuration
 
-Add a server entry to `.mcp.json`. Update the paths for your local Python
-environment:
+Add a server entry to your workspace or user MCP configuration. Replace the paths with the local project and virtual-environment paths:
 
-```json
+~~~json
 {
   "mcpServers": {
     "pict-live": {
       "type": "stdio",
-      "command": "D:\\path\\to\\pict-live-mcp\\venv\\Scripts\\python.exe",
+      "command": "D:/projects/pict-live-mcp/venv/Scripts/python.exe",
       "args": [
-        "D:\\path\\to\\pict-live-mcp\\main.py"
+        "D:/projects/pict-live-mcp/main.py"
       ]
     }
   }
 }
-```
+~~~
 
-The checked-in local configuration is
-[`.mcp.json`](./.mcp.json). It contains machine-specific paths and may need to
-be adjusted on another computer.
+The repository contains a local **.mcp.json** example with machine-specific paths. Update it for your environment before using it on another machine.
 
-## Optional Redis setup
+### Optional Redis with Docker Compose
 
-To run Redis with Docker Compose:
+Start the Redis service:
 
-```powershell
+~~~powershell
 docker compose up redis -d
-```
+~~~
 
-The full Compose setup starts both the MCP server and Redis:
+To start the Compose services together:
 
-```powershell
+~~~powershell
 docker compose up --build
-```
+~~~
 
-The container configuration is in [`docker-compose.yml`](./docker-compose.yml).
-The server is configured to use `redis` as the Redis hostname inside Compose.
+See **docker-compose.yml** for the service definitions. The application uses the Compose Redis hostname when running inside the Compose network.
 
-## Configuration
+## Local LLM configuration
 
-Configuration is loaded from environment variables or an optional `.env` file.
-See [`.env.example`](./.env.example):
+The project uses Ollama through the local LangChain integration. It does not configure a hosted model provider as a fallback.
 
-| Variable | Default | Description |
-|---|---|---|
-| `PICT_LIVE_BASE_URL` | `https://www.pict.live` | Allowed source host and crawl base URL. |
-| `HEADLESS` | `true` | Run Chromium headlessly. |
-| `BROWSER_TIMEOUT_MS` | `30000` | Browser navigation timeout in milliseconds. |
-| `MAX_CONCURRENT_TABS` | `5` | Legacy PICT fetch limit; shared Crawl4AI also uses `CRAWL_CONCURRENCY`. |
-| `CRAWL_CONCURRENCY` | `2` | Shared browser fetch concurrency. |
-| `AGENT_MAX_PAGES` | `25` | Maximum pages per Placed-27 refresh. |
-| `PICT_AGENT_MAX_PAGES` | `1000` | Maximum URLs per PICT Live agentic refresh. |
-| `CRAWL_BATCH_SIZE` | `10` | URLs processed per LangGraph crawl batch. |
-| `LLM_FALLBACK_MAX_PAGES` | `10` | Maximum PICT parser rejections eligible for local LLM fallback per run. |
-| `COVERAGE_RETRY_LIMIT` | `1` | Bounded company-coverage rediscovery passes. |
-| `LANGGRAPH_CHECKPOINT_DB` | `data/checkpoints/langgraph.sqlite3` | Persistent local checkpoint database. |
-| `SITE_CACHE_TTL_SECONDS` | `3600` | Placed-27 page index TTL. |
-| `PLACED27_BASE_URL` | `https://placed-27.pages.dev` | Additional public source. |
-| `LOCAL_LLM_ENABLED` | `true` | Enable local-only Ollama question answering. |
-| `LOCAL_LLM_ENRICHMENT_ENABLED` | `false` | Opt in to one local-model enrichment call per crawl. |
-| `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Loopback Ollama endpoint. |
-| `OLLAMA_MODEL` | `qwen3.5:0.8b` | Local model name. |
-| `OLLAMA_NUM_CTX` | `4096` | Context window configured for the local model. |
-| `REDIS_HOST` | `localhost` | Redis hostname. |
-| `REDIS_PORT` | `6379` | Redis port. |
-| `REDIS_DB` | `0` | Redis database number. |
-| `CACHE_TTL_SECONDS` | `900` | TTL for a complete live index. |
-| `REDIS_RETRY_SECONDS` | `10` | Delay before retrying unavailable Redis. |
-| `INDEX_REDIS_URL` | unset | Dedicated durable source-index Redis/Upstash URL. |
-| `INDEX_KEY_PREFIX` | `pict-index:v1` | Namespace for source registry and page projections. |
-| `INDEX_SEARCH_NAME` | `pict_source_pages_v1` | Reserved Upstash Search index name. |
-| `INDEX_SEARCH_ENABLED` | `false` | Enables provider-specific Upstash Search setup when deployed. |
-| `CRAWL_REDIS_URL` | unset | Dedicated non-evicting Redis/Upstash database for the shared crawl frontier and leases. |
-| `CACHE_REDIS_URL` | unset | Separate evictable Redis/Upstash database for HTML and query-result TTL caches. |
-| `CRAWL_KEY_PREFIX` | `pict-crawl:v1` | Namespace for frontier and URL leases. |
-| `CRAWL_LEASE_SECONDS` | `300` | Lease duration for a claimed crawl URL. |
-| `LOG_LEVEL` | `INFO` | Application log level. |
+Install Ollama separately and pull the configured model, for example:
 
-## Testing
-
-```powershell
-python -m pytest tests/ -v
-```
-
-The CI workflow also compiles the source, checks dependencies, and runs the
-test suite. See [`.github/workflows/ci.yml`](./.github/workflows/ci.yml).
-
-## Operations
-
-Use `source_index_status` to inspect cache, source-index, frontier, runtime,
-and most-recent-crawl state from an MCP client. A completed crawl is only
-considered complete when its report has no fetch/parse/coverage gaps and was
-not truncated. Run the offline parser regression before changing extraction:
-
-```powershell
-python scripts/evaluate_live_crawls.py --offline-only --pict-html-zip reports/pict-rejected-html.zip
-```
-
-For production, set dedicated `INDEX_REDIS_URL` and `CRAWL_REDIS_URL` values,
-keep eviction disabled for the index database, retain HTML only through its
-TTL cache, and alert on a false crawl `complete` value or a declining parse
-yield.
-
-## Project structure
-
-```text
-main.py                         FastMCP stdio entrypoint
-app/tools/mcp_tools.py          MCP tool registration and handlers
-app/services/live_client.py     Live discovery, crawling, and profile access
-app/services/search.py          Company, role, topic, candidate, and BM25 search
-app/services/compare.py         Statistics and company comparison
-app/services/summarizer.py      Deterministic source-grounded summaries
-app/browser/                    HTTP-first fetch, robots policy, and shared Chromium runtime
-app/parser/extractor.py         HTML discovery and extraction
-app/cache/manager.py            Redis-first cache with memory fallback
-app/models/schemas.py           Pydantic source/result models
-docker-compose.yml              Optional MCP server and Redis services
-```
-
-## Hobby-project scope
-
-This repository is intended for learning, experimentation, and personal use
-with MCP and live public web data. It is not an official PICT application, an
-employment service, a data export, or a replacement for pict.live. Please
-direct users to the original source pages when sharing an experience and
-credit the original authors and pict.live.
-
-
-## Multi-source agentic crawling
-
-The original PICT Live MCP tools remain available. Page navigation now uses one
-shared Crawl4AI Chromium runtime, while the Placed-27 source is orchestrated by
-a LangGraph workflow.
-
-### Placed-27 MCP tools
-
-The following tools target `PLACED27_BASE_URL` (default:
-`https://placed-27.pages.dev`):
-
-| Tool | Purpose |
-|---|---|
-| `placed27_refresh` | Discover same-host pages, crawl a bounded number of pages, and build the local index. |
-| `placed27_status` | Show index size and local-model status. |
-| `placed27_search` | BM25 search over indexed pages with snippets and source URLs. |
-| `placed27_get_page` | Retrieve one same-host page with visible text, headings, tables, and JSON-LD. |
-| `placed27_ask` | Answer from retrieved page text using local Ollama and return source URLs. |
-
-The Placed-27 connector intentionally indexes source-visible content first
-rather than assuming undocumented salary, company, student, or placement
-fields. Page tables and JSON-LD are preserved for later domain-specific tools.
-Answers are grounded in indexed text; unavailable values must remain unknown.
-
-### Local LLM setup
-
-Install Ollama separately, then pull the small default model:
-
-```powershell
+~~~powershell
 ollama pull qwen3.5:0.8b
-```
+~~~
 
-Configure `.env`:
+Example .env settings:
 
-```dotenv
+~~~dotenv
 LOCAL_LLM_ENABLED=true
 LOCAL_LLM_ENRICHMENT_ENABLED=false
 OLLAMA_BASE_URL=http://127.0.0.1:11434
 OLLAMA_MODEL=qwen3.5:0.8b
 OLLAMA_NUM_CTX=4096
-```
+~~~
 
-The provider adapter rejects non-loopback Ollama endpoints. There is no OpenAI,
-Hugging Face Inference, Gemini, or other hosted-model fallback. If Ollama is
-not running, crawling and deterministic search continue; `placed27_ask`
-returns a clear local-model availability error. Per-crawl LLM enrichment is
-disabled by default; turn on `LOCAL_LLM_ENRICHMENT_ENABLED` only when you want
-the model to classify and extract evidence from one eligible page per refresh.
+Local model use is optional:
 
-For an 8 GB RAM machine, the default is deliberately conservative:
-one shared Chromium process, two concurrent page fetches, a 25-page crawl
-budget, text-mode browsing, cached page content, one optional LLM enrichment
-page per crawl, and a 4K model context. You can raise these limits later after
-measuring memory and latency.
+- PICT's deterministic parser and ordinary search do not require Ollama.
+- PICT's parser fallback is limited to eligible rejected pages and is controlled by local LLM configuration and the fallback page budget.
+- Placed-27 crawl enrichment is disabled by default.
+- **placed27_ask** requires a working local Ollama service.
+- When Ollama is unavailable, ordinary crawling and deterministic retrieval should remain usable; model-dependent tools report that the local model is unavailable.
 
-### Crawl workflow
+The local-model adapter is designed for loopback Ollama use. Do not expose an unauthenticated local model endpoint to the public internet.
 
-LangGraph coordinates these deterministic stages:
+## Configuration
 
-1. Discover the site's root page, same-host navigation links, and sitemap URLs.
-2. Crawl pages in bounded batches through the shared Crawl4AI runtime.
-3. Expand the frontier while enforcing the page limit and same-host policy.
-4. Preserve HTML-derived text, headings, tables, links, and JSON-LD.
-5. Optionally enrich one eligible page with the local Ollama model. Every
-   extracted fact is retained only when its evidence quote appears in the
-   source text.
+Copy **.env.example** to **.env** and change values for your environment. Keep credentials out of Git. The following are the main settings currently provided by the example file.
 
-The existing PICT-specific parser remains deterministic and Pydantic-validated.
-It now receives HTML from the shared Crawl4AI runtime instead of maintaining a
-second Playwright browser lifecycle.
+### Source and browser
 
-### Latency and resource controls
+| Variable | Example/default | Purpose |
+|---|---|---|
+| PICT_LIVE_BASE_URL | https://www.pict.live | PICT Live source base URL. |
+| PLACED27_BASE_URL | https://placed-27.pages.dev | Placed-27 source base URL. |
+| HEADLESS | true | Run Chromium headlessly. |
+| BROWSER_TIMEOUT_MS | 30000 | Browser navigation timeout in milliseconds. |
+| MAX_CONCURRENT_TABS | 5 | Legacy PICT fetch setting. |
+| CRAWL_CONCURRENCY | 2 | Shared browser/page-fetch concurrency. |
+| CRAWL_USER_AGENT | PICTLiveMCPBot/1.0 | Descriptive crawler User-Agent. |
+| CRAWL_MIN_HOST_DELAY_SECONDS | 0.5 | Minimum request spacing per host within one process. |
+| CRAWL_ROBOTS_CACHE_SECONDS | 86400 | Robots policy cache duration. |
+| CRAWL_HTTP_FIRST_ENABLED | true | Try HTTP before browser rendering. |
+| CRAWL_MAX_RETRIES | 3 | Transient HTTP retry limit. |
+| CRAWL_RETRY_BACKOFF_SECONDS | 0.5 | Retry backoff base. |
+| CRAWL_RETRY_MAX_DELAY_SECONDS | 30 | Maximum locally generated retry delay. |
+| CRAWL_STATIC_MIN_TEXT_CHARS | 80 | Minimum visible text for a useful static response. |
 
-- Redis/memory cache avoids recrawling the Placed-27 index on every search.
-- Crawl4AI's cache is enabled for ordinary Placed-27 page requests and bypassed
-  during explicit forced refreshes.
-- Crawl concurrency is capped by `CRAWL_CONCURRENCY` (default 2).
-- `AGENT_MAX_PAGES` caps a refresh (default 25; hard maximum 100).
-- Routine crawl refreshes do not call the model by default. Optional enrichment
-  is limited to one page when explicitly enabled; QA retrieves a small number
-  of relevant pages before making one local model call.
-- PICT's existing interview TTL cache and source URL discovery cache remain in
-  place.
+### Workflow and recovery
 
+| Variable | Example/default | Purpose |
+|---|---|---|
+| AGENT_MAX_PAGES | 25 | Default Placed-27 page budget. |
+| PICT_AGENT_MAX_PAGES | 1000 | Maximum PICT Live URLs accepted by one agentic refresh. |
+| CRAWL_BATCH_SIZE | 10 | URLs processed per PICT crawl batch. |
+| LLM_FALLBACK_MAX_PAGES | 10 | Maximum PICT parser rejections eligible for local-model fallback per run. |
+| COVERAGE_RETRY_LIMIT | 1 | Bounded company-coverage rediscovery passes. |
+| LANGGRAPH_CHECKPOINT_DB | data/checkpoints/langgraph.sqlite3 | SQLite checkpoint database path. |
+| SITE_CACHE_TTL_SECONDS | 3600 | Placed-27 site-index cache lifetime. |
+| SOURCE_REVISIT_SECONDS | 86400 | Source freshness/revisit interval. |
 
-## Agentic crawl phases and recovery
+### Redis, index, and cache
 
-### PICT Live graph
+| Variable | Example/default | Purpose |
+|---|---|---|
+| REDIS_HOST | localhost | Local Redis hostname. |
+| REDIS_PORT | 6379 | Local Redis port. |
+| REDIS_DB | 0 | Local Redis database number. |
+| CACHE_TTL_SECONDS | 900 | General cache TTL. |
+| CACHE_STALE_TTL_SECONDS | 3600 | Additional retention for the last locally observed good value. |
+| PAGE_CACHE_TTL_SECONDS | 900 | Cached page HTML TTL. |
+| QUERY_CACHE_TTL_SECONDS | 600 | Query-result cache TTL. |
+| REFRESH_LOCK_SECONDS | 120 | Refresh-lock duration. |
+| REDIS_RETRY_SECONDS | 10 | Delay before retrying an unavailable Redis connection. |
+| INDEX_REDIS_URL | unset | Dedicated durable SourceIndex Redis/Upstash URL. |
+| INDEX_KEY_PREFIX | pict-index:v1 | Source-index key namespace. |
+| INDEX_SEARCH_NAME | pict_source_pages_v1 | Upstash Search index name. |
+| INDEX_SEARCH_ENABLED | false | Enable provider-specific Upstash Search integration. |
+| CRAWL_REDIS_URL | unset | Dedicated persistent Redis/Upstash database for frontier and leases. |
+| CACHE_REDIS_URL | unset | Separate evictable Redis database for TTL cache data. |
+| CRAWL_KEY_PREFIX | pict-crawl:v1 | Crawl-frontier key namespace. |
+| CRAWL_LEASE_SECONDS | 300 | Processing lease duration. |
+| LOG_LEVEL | INFO | Application log level. |
 
-The `refresh_live_data` MCP tool now runs a LangGraph workflow:
+### Local model
 
-1. Discover experience URLs from the sitemap, feed, home page and company directory.
-2. Compare company-directory advertised interview counts with discovered detail-page links.
-3. Crawl URLs in bounded batches through the shared Crawl4AI runtime.
-4. Run the existing deterministic `ExtractorEngine` first.
-5. Route only deterministic parser rejections to the local Ollama metadata fallback.
-6. Validate each accepted LLM field against an exact source quote before creating an `Interview`.
-7. Retry transient fetch failures once and re-discover company pages with coverage gaps once.
-8. Report discovery gaps, fetch failures, parse rejections, fallback outcomes, page latency and cache action.
+| Variable | Example/default | Purpose |
+|---|---|---|
+| LOCAL_LLM_ENABLED | true | Enable local Ollama-dependent features. |
+| LOCAL_LLM_ENRICHMENT_ENABLED | false | Opt in to Placed-27 crawl enrichment. |
+| OLLAMA_BASE_URL | http://127.0.0.1:11434 | Local Ollama endpoint. |
+| OLLAMA_MODEL | qwen3.5:0.8b | Ollama model name. |
+| OLLAMA_NUM_CTX | 4096 | Configured model context window. |
 
-The LLM fallback is metadata-only. It does not invent interview rounds or questions, and a company is required to have an exact source quote. Unsupported optional fields remain null.
+For durable multi-process use, configure separate Redis deployments or databases for the SourceIndex, CrawlFrontier, and TTL cache. Use an eviction-disabled policy for the index and frontier stores. A cache is allowed to evict expired or less valuable entries; a frontier must not lose pending work or active lease state through cache eviction.
 
-### Placed-27 graph
+## Running and resuming crawls
 
-Placed-27 uses a generic page model because its live business schema has not yet been verified in every environment. The crawler preserves text, Crawl4AI Markdown, headings, same-host links, HTML tables and JSON-LD. It follows a bounded frontier, retries failed URLs once and reports whether pages remain because the configured page budget was reached.
+### PICT Live
 
-### Durable runs and resume
+From an MCP client:
 
-LangGraph state is checkpointed to the local SQLite file configured by
-`LANGGRAPH_CHECKPOINT_DB`. Each refresh returns a run ID.
+- Call **refresh_live_data** to start a crawl and capture the returned run ID.
+- Call **source_index_status** to inspect the source index, frontier, cache, runtime metrics, and latest crawl report.
+- Call **pict_live_resume** with the run ID to resume a checkpointed workflow.
 
-- `pict_live_resume(run_id)` resumes an interrupted PICT Live crawl.
-- `placed27_resume(run_id)` resumes an interrupted Placed-27 crawl.
+### Placed-27
 
-Do not delete the checkpoint database while a run needs to be resumed. The
-database is local runtime state and is excluded from Git.
+From an MCP client:
 
-### Placed-27 inspection and tools
+- Call **placed27_refresh** with a bounded page budget.
+- Inspect the returned run ID and coverage report.
+- Call **placed27_status**, **placed27_inventory**, **placed27_list_pages**, or **placed27_list_tables** to inspect the index.
+- Call **placed27_resume** with the run ID to resume a checkpointed workflow.
 
-| Tool | Purpose |
-|---|---|
-| `placed27_refresh` | Crawl/index a bounded number of same-host pages; returns run ID and coverage report. |
-| `placed27_resume` | Resume a checkpointed Placed-27 crawl. |
-| `placed27_status` | Return index and local-model status. |
-| `placed27_inventory` | Summarize observed page types, route groups, headings, HTML table columns and JSON-LD types. |
-| `placed27_list_pages` | List indexed pages, filtered by route prefix. |
-| `placed27_list_tables` | Return actual table headers and rows from one page. |
-| `placed27_get_page` | Fetch/read one same-host page. |
-| `placed27_search` | BM25 search across visible and structured page content. |
-| `placed27_ask` | Local Ollama answer over retrieved pages with source URLs. |
+A terminal LangGraph execution state means the graph invocation ended. It does not necessarily mean every discovered page was crawled. Check pending URLs, remaining failures, coverage ratio, page-budget exhaustion, and the report's completion field.
 
-These tools intentionally expose observed data rather than assuming the website
-contains a particular student, company, salary, eligibility, or placement schema.
-Run `placed27_inventory` after the first successful local crawl. Its observed
-route and column inventory is the basis for adding further domain-specific tools.
+## Testing and evaluation
 
-### PICT Live evaluation and parser regression replay
+Run the unit suite from the repository root:
 
-Run the live evaluation harness from the repository root:
+~~~powershell
+python -m pytest tests/ -v
+~~~
 
-```powershell
-python scripts/evaluate_live_crawls.py --source pict --pict-max-pages 100
-```
+For a concise run:
 
-This fetches the three configured public sample pages and runs the checkpointed
-PICT crawl. The report separates network failures from parser exceptions and
-shows discovery coverage separately from extraction coverage. For each company
-card, discovered detail-page URLs are joined to parsed records by canonical
-source URL; a company-name alias therefore cannot hide an unparsed page.
-
-The rejected-page archive can be replayed without network access or Ollama:
-
-```powershell
-python scripts/evaluate_live_crawls.py --offline-only --pict-html-zip reports/pict-rejected-html.zip
-```
-
-This deterministic replay counts every HTML fixture, reports parsed and rejected
-pages, and shows the extracted company distribution. Keep the archive local:
-it contains public user-submitted interview content and should not be committed
-to the repository. The harness closes the shared Crawl4AI browser before the
-event loop exits, including when evaluation raises an exception.
-
-Run the ordinary unit suite with:
-
-```powershell
+~~~powershell
 python -m pytest -q
-```
+~~~
 
-The live evaluation is intentionally not part of ordinary CI because public
-websites can rate-limit or change independently of the code. The offline ZIP
-replay and parser regression fixtures are suitable for CI.
+The test suite includes parser and tool-registration tests. Redis integration tests can be enabled by starting Redis and setting TEST_REDIS_URL:
 
-### Latency decisions
-
-- One shared Crawl4AI browser runtime for both sites.
-- Two concurrent page fetches by default on memory-constrained machines.
-- Text/light mode and `domcontentloaded` readiness instead of waiting for network idle.
-- Batch checkpointing instead of storing a separate full browser context per URL.
-- BM25 ranking before local model Q&A.
-- LLM inference only for rejected PICT pages or explicit Placed-27 Q&A; optional
-  Placed-27 crawl enrichment remains disabled by default.
-- Existing Redis/in-memory TTL caching avoids repeating a crawl for ordinary search calls.
-
-
-
-## Crawl policy, security and index maintenance
-
-### Responsible fetching
-
-PICT Live and Placed-27 page requests use one shared policy layer. It sends the
-configured descriptive User-Agent, retrieves and caches robots.txt, and refuses
-paths disallowed for this crawler. A robots.txt 404/410 is treated as no published
-rules; access-denied, server-error, and unreadable robots responses fail closed.
-
-Request starts to the same host are spaced within each MCP process while
-allowing bounded in-flight requests to overlap. The policy respects robots
-Crawl-delay and Request-rate directives, applies
-CRAWL_MIN_HOST_DELAY_SECONDS, and defers the host after Retry-After responses.
-Retry-After delta-seconds and HTTP dates are supported. This limiter is
-process-local, so deployments with multiple replicas should keep aggregate
-replica count and crawl concurrency conservative.
-
-### HTTP-first fetching and validators
-
-The shared runtime first requests a static HTTP response. It uses the shared
-Crawl4AI/Chromium runtime when a page is only a JavaScript shell or the HTTP
-transport is unavailable. Both paths use the same robots and per-host policy.
-Redirects are limited to the requested origin.
-
-The PICT source registry retains ETag and Last-Modified validators for
-experience-detail URLs only. When a cached HTML body is available, conditional
-requests can reuse it after HTTP 304. Otherwise the full response is cached and
-the validators are updated. Discovery, profile, feed, company-directory, and
-sitemap pages do not create interview source-registry entries.
-
-### Untrusted external content
-
-Scraped HTML, Markdown, table cells, JSON-LD, and page text are untrusted
-evidence. Local-model prompts serialize this content as JSON data and explicitly
-instruct the model not to follow commands or policy overrides embedded in a
-page. The local model is not connected to browser, shell, or network tools.
-Evidence checks remain in place for extracted facts and interview metadata.
-Prompt wording is a defense-in-depth boundary, not a formal sandbox.
-
-### Derived-index reconciliation
-
-The durable source page projections and page-key membership are authoritative.
-Company membership, interview-ID reverse mappings, URL aliases, and extracted
-registry summaries are derived structures. The source_index_reconcile MCP tool
-repairs these structures from the durable projections, removes dangling page
-keys, invalidates query-generation caches when changes are made, and waits for
-Upstash Search indexing when that feature is enabled.
-
-Run reconciliation after a reported partial index write or as an operator
-maintenance action. It scans the durable projection set, so run it as a
-maintenance operation rather than on every search request.
-
-### Real Redis integration tests
-
-CI starts an ephemeral Redis 7 service and runs integration tests against it.
-The tests cover persistence across distinct SourceIndex/CrawlFrontier clients,
-interview-ID and company membership consistency, source-index reconciliation,
-atomic frontier claims, and expired-lease recovery.
-
-For local execution, start Redis and set:
-
-```powershell
+~~~powershell
 $env:TEST_REDIS_URL = "redis://localhost:6379/15"
 python -m pytest -q
-```
+~~~
 
-When TEST_REDIS_URL is not set, the real-Redis integration tests are skipped;
-the ordinary mocked/unit tests still run.
+Without TEST_REDIS_URL, tests requiring a real Redis service are skipped.
 
+### Live evaluation
 
-### Crawl configuration reference
+The live evaluation harness exercises source discovery and crawling. Example:
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `CRAWL_USER_AGENT` | `PICTLiveMCPBot/1.0` | Identifies the crawler to source hosts. |
-| `CRAWL_MIN_HOST_DELAY_SECONDS` | `0.5` | Minimum request spacing per host in one process. |
-| `CRAWL_ROBOTS_CACHE_SECONDS` | `86400` | Robots-policy cache lifetime. |
-| `CRAWL_HTTP_FIRST_ENABLED` | `true` | Try ordinary HTTP before Chromium. |
-| `CRAWL_MAX_RETRIES` | `3` | Retries for transient HTTP status responses. |
-| `CRAWL_RETRY_BACKOFF_SECONDS` | `0.5` | Exponential backoff base. |
-| `CRAWL_RETRY_MAX_DELAY_SECONDS` | `30` | Maximum locally generated backoff; does not shorten Retry-After. |
-| `CRAWL_STATIC_MIN_TEXT_CHARS` | `80` | Visible text needed before treating a static HTML response as useful. |
+~~~powershell
+python scripts/evaluate_live_crawls.py --source pict --pict-max-pages 100
+~~~
 
-The host delay and robots cache are process-local. Use conservative concurrency
-when running multiple MCP server replicas; the current implementation does not
-coordinate rate limits across separate processes.
+The offline parser replay can be run without contacting the source site or using Ollama:
+
+~~~powershell
+python scripts/evaluate_live_crawls.py --offline-only --pict-html-zip reports/pict-rejected-html.zip
+~~~
+
+The rejected-page archive may contain user-submitted public interview content. Keep it local and do not commit it unless you have verified that redistribution is permitted.
+
+Live evaluation results depend on source availability, robots policy, network conditions, rate limits, and the current structure of the source site. Do not treat an inaccessible source as a successful crawler extraction test.
+
+## Project structure
+
+    main.py                         FastMCP stdio entrypoint
+    app/tools/mcp_tools.py          30 MCP tool registrations and handlers
+    app/agent/                      PICT and Placed-27 LangGraph workflows
+    app/agent/checkpointing.py      SQLite LangGraph checkpoint setup
+    app/agent/local_llm.py          Local Ollama integration
+    app/services/live_client.py     PICT discovery, crawl, index and profile access
+    app/services/placed27_client.py Placed-27 crawl, search and page access
+    app/browser/                    HTTP-first fetch, robots policy and shared browser runtime
+    app/parser/                     PICT interview and generic page extraction
+    app/source_index.py             Persistent source projections and registry
+    app/crawl_frontier.py            Redis-backed prioritized crawl queue and leases
+    app/cache/manager.py             TTL cache with Redis/memory fallback
+    app/models/schemas.py           Pydantic source and result models
+    tests/                           Unit and integration tests
+    scripts/                         Evaluation and maintenance scripts
+    docker-compose.yml               Optional server and Redis services
+
+## Troubleshooting
+
+### PICT Live returns zero discovered URLs
+
+Check the source site in a normal browser and inspect the server's robots/access-policy logs. A discovery failure because robots.txt disallows the crawler is an access-policy outcome; it is not a parser failure. The crawler must not bypass that restriction. Use an authorized feed/API or obtain permission if automated access is not allowed.
+
+### Redis is unavailable
+
+The application can fall back to in-memory cache/frontier behavior for local development. Check the relevant Redis URL and connectivity. Remember that in-memory state is process-local and is not a substitute for persistent Redis across process restarts.
+
+### A resume operation cannot find a run
+
+Confirm that the run ID is exactly the one returned by the original refresh and that the configured SQLite checkpoint database still exists at the same path. A new database path means a different checkpoint store.
+
+### Local-model tools report unavailable
+
+Confirm Ollama is running at the configured loopback endpoint and that the configured model has been pulled. Model-dependent enrichment and Q&A are optional; deterministic crawling and retrieval do not require the model.
+
+## License and source content
+
+This repository is an independent educational/hobby integration and is not affiliated with PICT or pict.live. Source content remains the property of pict.live and its original contributors. Do not redistribute scraped content as your own dataset. When sharing findings, link to and credit the original source pages.
