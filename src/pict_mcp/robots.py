@@ -47,6 +47,13 @@ class RobotsPolicy:
         parser = RobotFileParser()
         parser.set_url(self.url)
         parser.parse(text.splitlines())
+        # RobotFileParser is first-match. RFC robots rules use the most-specific match.
+        for entry in [*parser.entries, parser.default_entry]:
+            if entry is not None:
+                entry.rulelines.sort(
+                    key=lambda rule: (len(rule.path), rule.allowance),
+                    reverse=True,
+                )
         self._parser = parser
         self._loaded = True
 

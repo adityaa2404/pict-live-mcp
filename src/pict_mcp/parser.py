@@ -108,14 +108,20 @@ class Parser:
                 )
             }
             personal_names.discard("")
+            labeled_fields = any(
+                re.match(r"(?i)^(company|role|batch|branch|mode|location)\s*:", line)
+                for line in window
+            )
             if personal_names:
                 candidates = [line for line in window if line not in personal_names]
+            elif labeled_fields:
+                candidates = window
             else:
-                # The existing PICT article template places the submitter label first.
                 candidates = window[1:] if window else []
             candidates = [
                 line for line in candidates
-                if line.casefold() not in {"company page", "read story"}
+                if not re.match(r"(?i)^(company|role|batch|branch|mode|location)\s*:", line)
+                and line.casefold() not in {"company page", "read story"}
                 and not re.search(r"\b[\d,]+\s+reads?\b", line, re.I)
                 and not re.search(r"\b\d+\s+mins?\s+read\b", line, re.I)
             ]
@@ -127,12 +133,12 @@ class Parser:
                 year = re.search(r"\b(20\d{2})\b", year_line)
                 batch = year.group(1) if year else None
                 branch = re.sub(r"\b20\d{2}\b", "", year_line).strip(" |/-") or None
-        company = company or Parser._label(soup, "Company")
-        role = role or Parser._label(soup, "Role")
-        batch = batch or Parser._label(soup, "Batch") or Parser._label(soup, "Batch/Year of Graduation")
-        branch = branch or Parser._label(soup, "Branch")
-        mode = Parser._label(soup, "Mode")
-        location = Parser._label(soup, "Location")
+        company = Parser._label(soup, "Company") or company
+        role = Parser._label(soup, "Role") or role
+        batch = Parser._label(soup, "Batch") or Parser._label(soup, "Batch/Year of Graduation") or batch
+        branch = Parser._label(soup, "Branch") or branch
+        mode = Parser._label(soup, "Mode") or mode
+        location = Parser._label(soup, "Location") or location
         return company, role, batch, branch, mode, location
 
     @staticmethod
