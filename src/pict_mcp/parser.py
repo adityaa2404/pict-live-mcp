@@ -14,6 +14,10 @@ class InterviewParser:
     """Pure HTML extraction for PICT interview pages; no network calls."""
 
     @staticmethod
+    def _text(node) -> str:
+        return node.get_text(" ", strip=True) if node else ""
+
+    @staticmethod
     def _label_values(soup: BeautifulSoup, label: str) -> List[str]:
         body = soup.get_text("\n", strip=True)
         pattern = rf"(?im)^\s*{re.escape(label)}\s*:\s*(.+?)\s*$"
