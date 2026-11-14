@@ -1,0 +1,42 @@
+from __future__ import annotations
+
+from .seen import PageState, SeenStore, make_seen_store
+from .store import Store, canonicalize_url, utc_now
+from .parser import InterviewParser
+
+
+async def crawl(store: Store, crawler, parser: InterviewParser, urls: set[str] | list[str],
+                max_pages: int = 100, company: str | None = None,
+                revisit_hours: int = 24, seen_store: SeenStore | None = None) -> dict:
+    """Fetch, parse, and persist each page immediately for resumable runs."""
+    seen = seen_store or make_seen_store(store)
+    clean_urls = {canonicalize_url(url) for url in urls}
+    todo = store.urls_to_crawl(clean_urls, company, max_pages, revisit_hours)
+    parsed = rejected = failed = 0
+    for url in todo:
+        try:
+            html = await crawler.fetch(url)
+        except Exception as exc:
+            store.mark_failed(url, str(exc))
+            current = store.get_page(url) or {}
+            seen.put(PageState(**current))
+            failed += 1
+            continue
+        interview = parser.parse_interview_page(html, url)
+        if interview is None:
+            store.mark_rejected(url)
+            current = store.get_page(url) or {}
+            seen.put(PageState(**current))
+            rejected += 1
+            continue
+        store.upsert_experience(interview)
+        current = store.get_page(url) or {}
+        seen.put(PageState(**current))
+        parsed += 1
+    return {
+        "discovered": len(clean_urls), "eligible": len(todo), "attempted": len(todo),
+        "parsed": parsed, "rejected": rejected, "failed": failed,
+        "complete": len(todo) == len(clean_urls) or len(todo) < max_pages,
+        "pages_by_status": store.page_counts(),
+        "experience_count": store.data_status()["experience_count"],
+    }
