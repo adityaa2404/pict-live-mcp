@@ -144,7 +144,7 @@ Run the stdio server:
 
     python -m pict_mcp.server
 
-For local HTTP testing set MCP_TRANSPORT=http in .env, then run the same command. Set MCP_AUTH_TOKEN to a long random secret; clients must send it as a Bearer token. When binding HOST to a non-loopback interface, startup refuses to proceed without the token. This single-token verifier is intended for a small self-hosted endpoint, not a replacement for a production OAuth identity provider. Put TLS and rate limiting at a trusted reverse proxy before exposing it publicly.
+For local HTTP testing set MCP_TRANSPORT=http in .env, then run the same command. Set MCP_AUTH_TOKEN to a long random secret; clients must send it as a Bearer token. When binding HOST to a non-loopback interface, startup refuses to proceed without the token. FastMCP's static token verifier is a lightweight personal-development safeguard, not production authentication: do not expose it to untrusted users. For public hosting, configure a proper OAuth/JWT verifier and apply TLS, rate limiting, and access controls at a trusted reverse proxy.
 
 VS Code MCP configuration example (replace the command with the path to your environment's Python executable):
 
