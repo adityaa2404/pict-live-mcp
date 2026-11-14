@@ -340,13 +340,6 @@ class InterviewParser:
         if not company:
             return None
 
-        if author_profile_url:
-            resolved_profile_url = urljoin(source_url, author_profile_url)
-            if urlparse(resolved_profile_url).netloc.casefold() == source_host:
-                author_profile_url = resolved_profile_url
-            else:
-                author_profile_url = None
-
         stable_id = hashlib.sha1(source_url.encode("utf-8")).hexdigest()[:16]
 
         return Interview(
@@ -360,14 +353,11 @@ class InterviewParser:
             batch=batch,
             branch=branch,
             mode=mode,
-            cgpa=InterviewParser._numeric_label_value(soup, "CGPA"),
             rounds=rounds,
             technologies=InterviewParser._unique(technologies),
             questions=InterviewParser._unique(questions + [q for item in rounds for q in item.questions]),
             tips=InterviewParser._unique(tips),
             comments=comments,
-            author=author,
-            author_profile_url=author_profile_url,
             reads=reads,
         )
 

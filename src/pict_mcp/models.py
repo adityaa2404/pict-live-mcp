@@ -12,7 +12,6 @@ class RoundDetail(BaseModel):
 
 
 class Comment(BaseModel):
-    author: str | None = None
     text: str
     likes: int | None = None
     timestamp: str | None = None

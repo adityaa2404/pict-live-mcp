@@ -167,21 +167,31 @@ class Store:
         return {"status": status, "id": interview.id, "url": url, "content_hash": digest}
 
     def urls_to_crawl(self, urls: set[str], company: str | None = None,
-                      limit: int = 100, revisit_hours: int = 24) -> list[str]:
+                      limit: int = 100, revisit_hours: int = 24,
+                      seen_store=None) -> list[str]:
         now, requested = datetime.now(timezone.utc), slugify(company or "")
         pending = []
         for raw in urls:
             url = canonicalize_url(raw)
             self.mark_discovered(url)
-            page = self.conn.execute("SELECT * FROM pages WHERE url=?", (url,)).fetchone()
+            # When Redis is configured, its shared state takes precedence. Fall
+            # back to this database for URLs not yet mirrored to Redis.
+            page = seen_store.get(url) if seen_store is not None else None
+            if page is None:
+                page = self.conn.execute("SELECT * FROM pages WHERE url=?", (url,)).fetchone()
+            def value(name, default=None):
+                return page.get(name, default) if isinstance(page, dict) else (
+                    page[name] if isinstance(page, sqlite3.Row) else getattr(page, name, default)
+                )
+            status, failures = value("status"), value("fail_count", 0)
             priority = 0 if requested else 99
-            if not requested and page["status"] == "discovered":
+            if not requested and status == "discovered":
                 priority = 1
-            elif not requested and page["status"] in {"failed", "rejected"} and page["fail_count"] < 3:
+            elif not requested and status in {"failed", "rejected"} and failures < 3:
                 priority = 2
-            elif not requested and page["status"] == "parsed":
+            elif not requested and status == "parsed":
                 try:
-                    checked = datetime.fromisoformat(page["last_checked_at"] or "")
+                    checked = datetime.fromisoformat(value("last_checked_at") or "")
                     if checked.tzinfo is None:
                         checked = checked.replace(tzinfo=timezone.utc)
                     priority = 3 if checked < now - timedelta(hours=revisit_hours) else 99

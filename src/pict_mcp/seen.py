@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, Protocol
@@ -83,7 +84,8 @@ class RedisSeenStore:
 
 
 def make_seen_store(store: Store, redis_url: str | None = None) -> SeenStore:
-    return RedisSeenStore(redis_url) if redis_url else SqliteSeenStore(store)
+    selected_url = redis_url if redis_url is not None else (os.getenv("REDIS_URL") or None)
+    return RedisSeenStore(selected_url) if selected_url else SqliteSeenStore(store)
 
 
 def should_crawl(page: PageState | None, now: datetime | None = None,

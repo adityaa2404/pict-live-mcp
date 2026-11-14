@@ -27,3 +27,20 @@ def test_content_hash_distinguishes_unchanged_and_updated(tmp_path):
 
 def test_make_match_sanitizes_fts_syntax():
     assert make_match('" OR - : foo/bar') == '"or" AND "foo" AND "bar"'
+
+
+
+def test_crawl_selection_can_use_shared_seen_state(tmp_path):
+    from datetime import datetime, timezone
+    from pict_mcp.seen import PageState
+
+    class SharedSeen:
+        def get(self, url):
+            return PageState(
+                url=url, status="parsed",
+                last_checked_at=datetime.now(timezone.utc).isoformat(),
+            )
+
+    with Store(tmp_path / "test.sqlite") as store:
+        urls = {"https://www.pict.live/single/already-seen"}
+        assert store.urls_to_crawl(urls, limit=10, seen_store=SharedSeen()) == []

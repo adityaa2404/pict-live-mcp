@@ -11,7 +11,8 @@ async def crawl(store: Store, crawler, parser: InterviewParser, urls: set[str] |
     """Fetch, parse, and persist each page immediately for resumable runs."""
     seen = seen_store or make_seen_store(store)
     clean_urls = {canonicalize_url(url) for url in urls}
-    todo = store.urls_to_crawl(clean_urls, company, max_pages, revisit_hours)
+    eligible = store.urls_to_crawl(clean_urls, company, len(clean_urls), revisit_hours, seen_store=seen)
+    todo = eligible[:max(0, max_pages)]
     parsed = rejected = failed = 0
     for url in todo:
         try:
@@ -34,9 +35,9 @@ async def crawl(store: Store, crawler, parser: InterviewParser, urls: set[str] |
         seen.put(PageState(**current))
         parsed += 1
     return {
-        "discovered": len(clean_urls), "eligible": len(todo), "attempted": len(todo),
+        "discovered": len(clean_urls), "eligible": len(eligible), "attempted": len(todo),
         "parsed": parsed, "rejected": rejected, "failed": failed,
-        "complete": len(todo) == len(clean_urls) or len(todo) < max_pages,
+        "truncated": len(eligible) > len(todo), "complete": len(eligible) <= len(todo),
         "pages_by_status": store.page_counts(),
         "experience_count": store.data_status()["experience_count"],
     }
