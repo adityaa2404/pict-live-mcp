@@ -16,7 +16,7 @@ def test_query_rewrite_sequence_is_bounded():
 
 import pytest
 
-from pict_mcp.agent.graph import build_prep_graph
+from types import SimpleNamespace
 from pict_mcp.models import Interview
 from pict_mcp.store import Store
 
@@ -25,16 +25,17 @@ from pict_mcp.store import Store
 async def test_agent_synthesizes_a_grounded_brief_when_evidence_is_available(tmp_path, monkeypatch):
     import pict_mcp.agent.graph as graph_module
 
+    db_path = tmp_path / "agent.sqlite"
+    monkeypatch.setattr(graph_module, "settings", SimpleNamespace(db_path=str(db_path)))
     monkeypatch.setattr(graph_module, "get_chat_model", lambda: None)
-    with Store(tmp_path / "agent.sqlite") as store:
+    with Store(db_path) as store:
         interview = Interview(
             id="acme-1", source_url="https://www.pict.live/single/acme",
             company="Acme", role="Backend Developer",
             questions=["Explain database indexing."], technologies=["Python", "SQL"],
         )
         store.upsert_experience(interview)
-        graph = build_prep_graph(store).compile()
-        result = await graph.ainvoke({"company": "Acme", "role": "Backend"})
+        result = await graph_module.prepare_for_company(store, "Acme", "Backend")
         assert result["brief"]["sources"] == ["https://www.pict.live/single/acme"]
         assert "database indexing" in result["brief"]["frequent_questions"][0].casefold()
 
@@ -46,8 +47,10 @@ async def test_mcp_exposes_seven_tools_and_can_call_search(tmp_path, monkeypatch
     from pict_mcp.models import Interview
     from pict_mcp.store import Store
 
-    monkeypatch.setattr(server_module.settings, "db_path", str(tmp_path / "mcp.sqlite"))
-    with Store(server_module.settings.db_path) as store:
+    from types import SimpleNamespace
+    db_path = tmp_path / "mcp.sqlite"
+    monkeypatch.setattr(server_module, "settings", SimpleNamespace(db_path=str(db_path)))
+    with Store(db_path) as store:
         store.upsert_experience(Interview(
             id="mcp-1", source_url="https://www.pict.live/single/mcp",
             company="Acme", role="SDE", questions=["Explain a deadlock."],

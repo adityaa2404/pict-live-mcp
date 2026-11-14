@@ -59,9 +59,15 @@ class Crawler:
         )
         last_error = "unknown crawler error"
         for attempt in range(max(0, retries) + 1):
-            async with self._slots:
-                await self._wait_turn()
-                result = await self._crawler.arun(url=url, config=config)
+            try:
+                async with self._slots:
+                    await self._wait_turn()
+                    result = await self._crawler.arun(url=url, config=config)
+            except Exception as exc:
+                last_error = f"{type(exc).__name__}: {exc}"
+                if attempt < retries:
+                    await asyncio.sleep(min(8.0, 0.5 * (2 ** attempt)))
+                continue
             status = getattr(result, "status_code", None)
             if result.success and (status is None or status < 400):
                 html = getattr(result, "html", None) or getattr(result, "cleaned_html", None)
