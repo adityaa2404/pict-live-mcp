@@ -43,6 +43,8 @@ async def test_full_discovery_combines_sitemap_and_company_pages():
     assert result.company_urls["zensar-technologies"] == [
         "https://www.pict.live/single/zensar-one"
     ]
+    assert result.company_pages_total == 1
+    assert result.company_pages_truncated is False
 
 
 @pytest.mark.asyncio

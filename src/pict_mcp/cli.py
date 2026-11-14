@@ -30,16 +30,14 @@ async def _crawl(settings: Settings, max_pages: int, company: str | None = None)
                         "known_companies": found["known_companies"],
                         "discovery_errors": found["errors"],
                     }
-                urls, selected_company = found["urls"], found["company"]
                 report = await crawl(
-                    store, crawler, Parser(), urls, max_pages=max_pages,
-                    company=selected_company, settings=settings, seen_store=seen,
+                    store, crawler, Parser(), found["urls"], max_pages=max_pages,
+                    company=found["company"], settings=settings, seen_store=seen,
                 )
                 report["company_coverage"] = {
-                    "company": selected_company,
-                    "expected": found["expected"],
-                    "found": len(urls),
-                    "gap": max(0, found["expected"] - len(urls)),
+                    "company": found["company"], "expected": found["expected"],
+                    "found": len(found["urls"]),
+                    "gap": max(0, found["expected"] - len(found["urls"])),
                 }
                 report["discovery_errors"] = found["errors"]
                 return report
@@ -58,7 +56,12 @@ async def _crawl(settings: Settings, max_pages: int, company: str | None = None)
                 }
                 for key, expected in found.expected_by_company.items()
             }
+            report["company_pages_total"] = found.company_pages_total
+            report["company_pages_processed"] = len(found.company_names)
+            report["discovery_truncated"] = found.company_pages_truncated
             report["discovery_errors"] = found.errors
+            if found.company_pages_truncated:
+                report["complete"] = False
             return report
     finally:
         store.close()

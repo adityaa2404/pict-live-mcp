@@ -16,6 +16,8 @@ class DiscoveryResult:
     expected_by_company: dict[str, int] = field(default_factory=dict)
     company_names: dict[str, str] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
+    company_pages_total: int = 0
+    company_pages_truncated: bool = False
 
 
 def _same_host(url: str, base_url: str) -> bool:
@@ -32,7 +34,7 @@ async def _company_listing(crawler, base_url: str) -> tuple[list[dict], list[str
 
 
 async def discover_company(crawler, base_url: str, company: str) -> dict:
-    """Discover only one selected company's experience URLs (for the bounded agent crawl)."""
+    """Discover only one selected company's experience URLs for the bounded agent crawl."""
     entries, errors = await _company_listing(crawler, base_url)
     wanted = slugify(company)
     exact = [item for item in entries if slugify(item["company"]) == wanted]
@@ -61,7 +63,7 @@ async def discover_company(crawler, base_url: str, company: str) -> dict:
 
 
 async def discover(crawler, base_url: str, max_company_pages: int = 150) -> DiscoveryResult:
-    """Find all experience URLs through the sitemap and company listing pages."""
+    """Find experience URLs through sitemaps and company detail pages."""
     result = DiscoveryResult()
     base = base_url.rstrip("/")
     try:
@@ -94,6 +96,8 @@ async def discover(crawler, base_url: str, max_company_pages: int = 150) -> Disc
 
     entries, listing_errors = await _company_listing(crawler, base)
     result.errors.extend(listing_errors)
+    result.company_pages_total = len(entries)
+    result.company_pages_truncated = len(entries) > max_company_pages
     for entry in entries[:max_company_pages]:
         name, key = entry["company"], slugify(entry["company"])
         result.expected_by_company[key] = entry["expected_interviews"]
