@@ -14,6 +14,7 @@ def test_query_rewrite_sequence_is_bounded():
     assert rewrite_query("backend", "system design", 3) == ""
 
 
+import json
 import pytest
 
 from types import SimpleNamespace
@@ -66,4 +67,5 @@ async def test_mcp_exposes_seven_tools_and_can_call_search(tmp_path, monkeypatch
         }
         result = await client.call_tool("search_experiences", {"query": "deadlock"})
         assert not result.is_error
-        assert result.structuredContent["count"] == 1
+        payload = json.loads(result.content[0].text)
+        assert payload["count"] == 1
