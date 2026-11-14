@@ -140,7 +140,7 @@ Run the stdio server:
 
     python -m pict_mcp.server
 
-For local HTTP testing set MCP_TRANSPORT=http in .env, then run the same command. Do not expose an unauthenticated endpoint publicly. Add and verify transport authentication and rate limiting before hosting.
+For local HTTP testing set MCP_TRANSPORT=http in .env, then run the same command. Set MCP_AUTH_TOKEN to a long random secret; clients must send it as a Bearer token. When binding HOST to a non-loopback interface, startup refuses to proceed without the token. This single-token verifier is intended for a small self-hosted endpoint, not a replacement for a production OAuth identity provider. Put TLS and rate limiting at a trusted reverse proxy before exposing it publicly.
 
 VS Code MCP configuration example (replace the command with the path to your environment's Python executable):
 
@@ -189,6 +189,7 @@ Each agent invocation gets a unique thread id and a SQLite LangGraph checkpointe
 | MCP_TRANSPORT | stdio | stdio or http |
 | HOST | 127.0.0.1 | HTTP bind host |
 | PORT | 8000 | HTTP port |
+| MCP_AUTH_TOKEN | unset | Optional bearer token; required for non-loopback HTTP bind |
 | LLM_PROVIDER / LLM_MODEL | unset | Optional model |
 
 AGENT_CRAWL_MAX_PAGES and AGENT_CRAWL_TIMEOUT_SECONDS configure the agent crawl, but values are clamped to 20 pages and 60 seconds.

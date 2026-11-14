@@ -8,14 +8,29 @@ from .config import settings
 from .store import Store
 
 
-mcp = FastMCP(
-    "PICT Interview Agent",
-    instructions=(
-        "Search stored PICT interview experiences. Use search_experiences first, then "
-        "get_experience for full details. Use prepare_for_company for a source-grounded prep brief. "
-        "Missing values are null, never guessed."
-    ),
-)
+def _build_server() -> FastMCP:
+    options = {
+        "name": "PICT Interview Agent",
+        "instructions": (
+            "Search stored PICT interview experiences. Use search_experiences first, then "
+            "get_experience for full details. Use prepare_for_company for a source-grounded prep brief. "
+            "Missing values are null, never guessed."
+        ),
+    }
+    if settings.mcp_transport == "http" and settings.mcp_auth_token:
+        # Single-token auth for a self-hosted personal MCP endpoint. Use TLS and
+        # a high-entropy secret; production identity/OAuth is a separate concern.
+        from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
+        options["auth"] = StaticTokenVerifier({
+            settings.mcp_auth_token: {
+                "client_id": "pict-interview-agent",
+                "scopes": [],
+            }
+        })
+    return FastMCP(**options)
+
+
+mcp = _build_server()
 
 
 def _store() -> Store:
@@ -108,6 +123,10 @@ async def prepare_for_company(company: str, role: str | None = None,
 
 if __name__ == "__main__":
     if settings.mcp_transport == "http":
+        if settings.host not in {"127.0.0.1", "localhost", "::1"} and not settings.mcp_auth_token:
+            raise RuntimeError(
+                "Refusing to bind the HTTP MCP server to a non-loopback host without MCP_AUTH_TOKEN."
+            )
         mcp.run(transport="http", host=settings.host, port=settings.port)
     else:
         mcp.run(transport="stdio")

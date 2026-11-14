@@ -18,6 +18,7 @@ class Settings:
     db_path: str = "data/pict.sqlite"
     redis_url: str | None = None
     mcp_transport: str = "stdio"
+    mcp_auth_token: str | None = None
     host: str = "127.0.0.1"
     port: int = 8000
     llm_provider: str | None = None
@@ -38,6 +39,7 @@ class Settings:
             db_path=os.getenv("DB_PATH", "data/pict.sqlite"),
             redis_url=os.getenv("REDIS_URL") or None,
             mcp_transport=os.getenv("MCP_TRANSPORT", "stdio").casefold(),
+            mcp_auth_token=os.getenv("MCP_AUTH_TOKEN") or None,
             host=os.getenv("HOST", "127.0.0.1"),
             port=int(os.getenv("PORT", "8000")),
             llm_provider=os.getenv("LLM_PROVIDER") or None,

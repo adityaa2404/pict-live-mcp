@@ -38,3 +38,29 @@ async def test_agent_synthesizes_a_grounded_brief_when_evidence_is_available(tmp
         result = await graph.ainvoke({"company": "Acme", "role": "Backend"})
         assert result["brief"]["sources"] == ["https://www.pict.live/single/acme"]
         assert "database indexing" in result["brief"]["frequent_questions"][0].casefold()
+
+
+@pytest.mark.asyncio
+async def test_mcp_exposes_seven_tools_and_can_call_search(tmp_path, monkeypatch):
+    from fastmcp import Client
+    import pict_mcp.server as server_module
+    from pict_mcp.models import Interview
+    from pict_mcp.store import Store
+
+    monkeypatch.setattr(server_module.settings, "db_path", str(tmp_path / "mcp.sqlite"))
+    with Store(server_module.settings.db_path) as store:
+        store.upsert_experience(Interview(
+            id="mcp-1", source_url="https://www.pict.live/single/mcp",
+            company="Acme", role="SDE", questions=["Explain a deadlock."],
+        ))
+
+    async with Client(server_module.mcp) as client:
+        tools = await client.list_tools()
+        names = {tool.name for tool in tools}
+        assert names == {
+            "search_experiences", "get_experience", "list_companies",
+            "company_overview", "compare_companies", "data_status",
+            "prepare_for_company",
+        }
+        result = await client.call_tool("search_experiences", {"query": "deadlock"})
+        assert not result.isError
