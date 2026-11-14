@@ -5,10 +5,8 @@ venv/
 .env
 .pytest_cache/
 .mypy_cache/
-session.json
 .DS_Store
-.github/modernize/
-# Local LangGraph checkpoints and evaluation output
-data/checkpoints/
-reports/*.json
-/reports
+data/
+reports/
+*.sqlite
+*.sqlite3
