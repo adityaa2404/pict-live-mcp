@@ -44,9 +44,13 @@ The server does not launch a global crawl to answer ordinary search questions.
       config.py
       models.py
       parser.py
+      parser_helpers.py
       discovery.py
       crawler.py
       store.py
+      store_core.py
+      store_queries.py
+      store_utils.py
       seen.py
       ingest.py
       cli.py
