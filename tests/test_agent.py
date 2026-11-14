@@ -25,8 +25,7 @@ from pict_mcp.store import Store
 async def test_agent_synthesizes_a_grounded_brief_when_evidence_is_available(tmp_path, monkeypatch):
     import pict_mcp.agent.graph as graph_module
 
-    monkeypatch.setattr(graph_module.settings, "llm_provider", None)
-    monkeypatch.setattr(graph_module.settings, "llm_model", None)
+    monkeypatch.setattr(graph_module, "get_chat_model", lambda: None)
     with Store(tmp_path / "agent.sqlite") as store:
         interview = Interview(
             id="acme-1", source_url="https://www.pict.live/single/acme",
