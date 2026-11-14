@@ -65,5 +65,5 @@ async def test_mcp_exposes_seven_tools_and_can_call_search(tmp_path, monkeypatch
             "prepare_for_company",
         }
         result = await client.call_tool("search_experiences", {"query": "deadlock"})
-        assert result.content
-        assert "deadlock" in str(result.content).casefold()
+        assert not result.is_error
+        assert result.structuredContent["count"] == 1
