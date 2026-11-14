@@ -16,6 +16,7 @@ def test_canonicalization_fts_and_full_record(tmp_path):
         assert store.upsert_experience(sample())["status"] == "created"
         assert store.search("deadlock", company="Acme", role_family="sde", batch="2027")[0]["company"] == "Acme Technologies"
         assert store.get_experience(url="https://www.pict.live/single/acme")["company"] == "Acme Technologies"
+        assert store.get_experience(experience_id="pict-test-1")["company"] == "Acme Technologies"
 
 
 def test_content_hash_distinguishes_unchanged_and_updated(tmp_path):

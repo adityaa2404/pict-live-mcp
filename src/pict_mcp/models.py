@@ -33,5 +33,4 @@ class Interview(BaseModel):
     questions: list[str] = Field(default_factory=list)
     tips: list[str] = Field(default_factory=list)
     comments: list[Comment] = Field(default_factory=list)
-    author: str | None = None
     reads: int | None = None

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from .store_utils import make_match, slugify
+from .store_utils import canonicalize_url, make_match, slugify
 
 
 class StoreQueries:

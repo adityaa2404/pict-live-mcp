@@ -13,8 +13,6 @@ from .store_utils import canonicalize_url, classify_role, employment_type, slugi
 class StoreCore:
     """SQLite schema, upserts, URL state, and content-hash persistence."""
 
-    """SQLite source of truth for interview records, FTS5, and seen-state."""
-
     def __init__(self, database_path: str | Path):
         self.path = Path(database_path).expanduser()
         self.path.parent.mkdir(parents=True, exist_ok=True)
