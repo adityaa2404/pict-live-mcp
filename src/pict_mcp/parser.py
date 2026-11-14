@@ -42,8 +42,6 @@ class InterviewParser(ParserHelpers):
             batch,
             mode,
             location,
-            author,
-            author_profile_url,
         ) = InterviewParser._header_fallbacks(soup, body)
 
         date = None

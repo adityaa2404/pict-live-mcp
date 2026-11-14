@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import re
 from typing import List, Optional
-from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
 
@@ -60,51 +59,12 @@ class ParserHelpers:
             None,
         )
 
-        author = ParserHelpers._first_match(
-            soup, [".author-name", ".candidate-name", "[data-testid='author-name']"]
-        )
-        profile_author = None
-        profile_href = None
-
-        if h1 is not None:
-            for anchor in h1.find_all_next("a", href=True):
-                href = anchor.get("href", "")
-                value = ParserHelpers._text(anchor)
-                if not value or value.casefold() in {"profile", "user"}:
-                    continue
-                if "/profile/" in href or "/user/" in href:
-                    profile_author = value
-                    profile_href = href
-                    break
-
         if header_index is not None:
             window = lines[header_index + 1 : header_index + 12]
-            if not profile_author:
-                for value in window:
-                    if value:
-                        matching_anchor = next(
-                            (
-                                anchor for anchor in soup.select("a[href*='/profile/'], a[href*='/user/']")
-                                if ParserHelpers._text(anchor) == value
-                                and ("/profile/" in anchor.get("href", "") or "/user/" in anchor.get("href", ""))
-                            ),
-                            None,
-                        )
-                        if matching_anchor is not None:
-                            profile_author = value
-                            profile_href = matching_anchor.get("href")
-                            break
-            if not author:
-                author = profile_author or (window[0] if window else None)
-
-            if author and author in window:
-                start = window.index(author) + 1
-                candidates = window[start:]
-            elif profile_author and profile_author in window:
-                start = window.index(profile_author) + 1
-                candidates = window[start:]
-            else:
-                candidates = window[1:]
+            # The first line after the experience marker is the byline in the
+            # current PICT article template. Skip it without reading any name
+            # or following its link.
+            candidates = window[1:]
 
             candidates = [
                 value for value in candidates
@@ -158,5 +118,4 @@ class ParserHelpers:
 
         mode = ParserHelpers._label_value(soup, "Mode")
         location = ParserHelpers._label_value(soup, "Location")
-        return company, role, branch, batch, mode, location, author, profile_href
-
+        return company, role, branch, batch, mode, location
