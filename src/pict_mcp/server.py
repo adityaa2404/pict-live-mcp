@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastmcp import FastMCP
 
-from .agent.graph import prepare_for_company as run_prep_agent
+from .prep import build_prep_pack
 from .analytics import company_overview as build_overview, compare_companies as build_comparison
 from .config import settings
 from .store import Store
@@ -109,16 +109,11 @@ def data_status() -> dict:
 
 
 @mcp.tool()
-async def prepare_for_company(company: str, role: str | None = None,
-                              focus: str | None = None) -> dict:
-    """Prepare a campus interview brief from PICT evidence using a bounded LangGraph agent.
-
-    The agent searches, grades evidence, rewrites its query, and may crawl only the selected
-    company's pages once with page/time caps. The result includes evidence and source URLs plus
-    a trace of the steps taken. It reports honestly when no evidence exists.
-    """
+def prepare_for_company(company: str, role: str | None = None,
+                         focus: str | None = None, max_experiences: int = 5) -> dict:
+    """Returns evidence for the client model to summarize. Never invents data."""
     with _store() as store:
-        return await run_prep_agent(store, company, role, focus)
+        return build_prep_pack(store, company, role, focus, max_experiences)
 
 
 if __name__ == "__main__":
