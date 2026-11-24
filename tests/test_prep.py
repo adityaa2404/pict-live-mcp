@@ -1,7 +1,4 @@
-import json
-import os
-import subprocess
-import sys
+import json, os, subprocess, sys
 from pathlib import Path
 
 import pytest
@@ -14,8 +11,7 @@ def seed(store, ident, questions=None):
     store.upsert_experience(Interview(
         id=ident, source_url=f"https://www.pict.live/single/{ident}", company="Acme",
         role="Backend Engineer", batch="2027",
-        rounds=[RoundDetail(round_number=1, round_name="Technical Round",
-                            description="Technical discussion.", questions=["Explain indexing."])],
+        rounds=[RoundDetail(round_number=1, round_name="Technical Round", description="Technical discussion.", questions=["Explain indexing."])],
         questions=questions or ["Explain indexing."], technologies=["Python"], tips=["Revise SQL."]))
 
 
@@ -62,8 +58,6 @@ async def test_fastmcp_tool_returns_evidence_pack(tmp_path, monkeypatch):
     db = tmp_path / "mcp.sqlite"
     with Store(db) as s: seed(s, "tool-exp")
     monkeypatch.setattr(server, "settings", SimpleNamespace(db_path=str(db)))
-    async with Client(server.mcp) as client:
-        result = await client.call_tool("prepare_for_company", {"company": "Acme"})
+    async with Client(server.mcp) as client: result = await client.call_tool("prepare_for_company", {"company": "Acme"})
     payload = json.loads(result.content[0].text)
-    assert not result.is_error and payload["status"] == "ok"
-    assert payload["sources"] == ["https://www.pict.live/single/tool-exp"]
+    assert not result.is_error and payload["status"] == "ok" and payload["sources"] == ["https://www.pict.live/single/tool-exp"]
