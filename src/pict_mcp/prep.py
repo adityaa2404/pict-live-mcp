@@ -17,8 +17,7 @@ def build_prep_pack(store: Store, company: str, role: str | None = None,
         limit = max(1, min(8, int(max_experiences)))
     except (TypeError, ValueError):
         limit = 5
-    candidates = (_keywords(" ".join(x for x in (role, focus) if x)),
-                  _keywords(role), _keywords(focus), "")
+    candidates = (_keywords(" ".join(x for x in (role, focus) if x)), _keywords(role), _keywords(focus), "")
     queries, used = [], set()
     for query in candidates:
         if query.casefold() not in used:
@@ -34,8 +33,7 @@ def build_prep_pack(store: Store, company: str, role: str | None = None,
                 hits.setdefault(hit["id"], hit)
         if len(hits) >= limit:
             break
-    records = [r for h in list(hits.values())[:limit]
-               if (r := store.get_experience(experience_id=h["id"]))]
+    records = [r for h in list(hits.values())[:limit] if (r := store.get_experience(experience_id=h["id"]))]
     if not records:
         return {"status": "not_found", "company": company,
                 "closest_companies": store.company_names(5), "queries_tried": queries_tried,
@@ -59,10 +57,8 @@ def build_prep_pack(store: Store, company: str, role: str | None = None,
             name = (item.get("round_name") or "").strip()
             if name and name.casefold() not in round_keys:
                 round_keys.add(name.casefold())
-                rounds.append({"name": name, "description": item.get("description", ""),
-                               "source_url": source})
-        items = record.get("questions", []) + [
-            q for rnd in record.get("rounds", []) for q in rnd.get("questions", [])]
+                rounds.append({"name": name, "description": item.get("description", ""), "source_url": source})
+        items = record.get("questions", []) + [q for rnd in record.get("rounds", []) for q in rnd.get("questions", [])]
         for value in items:
             text = (value or "").strip()
             if text and text.casefold() not in question_keys and len(questions) < 40:
@@ -83,5 +79,4 @@ def build_prep_pack(store: Store, company: str, role: str | None = None,
             "roles": roles, "batches": batches, "rounds": rounds, "questions": questions,
             "technologies": [tech_names[k] for k, _ in tech_counts.most_common(15)],
             "tips": tips, "sources": sources, "queries_tried": queries_tried,
-            "model_instructions": ("Write a prep brief using only this evidence. Cite source URLs. "
-                                   "Do not invent questions. If evidence is thin, say so.")}
+            "model_instructions": "Write a prep brief using only this evidence. Cite source URLs. Do not invent questions. If evidence is thin, say so."}
