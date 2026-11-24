@@ -1,6 +1,6 @@
 # PICT Interview Agent (MCP)
 
-A lean MCP server that stores PICT interview experiences in SQLite, crawls pict.live with Crawl4AI only, and exposes seven focused tools plus one bounded LangGraph preparation agent.
+A lean MCP server that stores PICT interview experiences in SQLite, crawls pict.live with Crawl4AI only, and exposes seven focused tools. The preparation tool returns a local evidence pack for the client model to summarize.
 
 This rebuild replaces the old multi-source implementation. PICT is the only source. The old full implementation is preserved on the legacy/full-version branch.
 
@@ -10,7 +10,7 @@ This rebuild replaces the old multi-source implementation. PICT is the only sour
 2. SQLite is the source of truth for parsed records, FTS search, and seen-state.
 3. Crawl4AI is the only page-fetching implementation.
 4. MCP tools are small, bounded, and documented through their docstrings.
-5. LangGraph is used for agent decisions, not for a fixed crawl pipeline.
+5. Preparation is deterministic and returns evidence; the client model writes the final brief.
 6. Missing source values stay null. Answers cite source URLs.
 7. Redis is optional and used only as a shared seen-state mirror.
 
@@ -28,11 +28,10 @@ Offline ingestion:
 Online MCP server:
 
     VS Code / ChatGPT -> server.py (FastMCP: stdio or HTTP)
-      -> 6 deterministic database tools
-      -> prepare_for_company -> LangGraph
-      -> SQLite evidence; at most one bounded company crawl
+      -> 6 database tools + prepare_for_company
+      -> prep.py -> SQLite evidence pack
 
-The server does not launch a global crawl to answer ordinary search questions.
+The server tools do not call an LLM or access the network. The connected client's model writes the final preparation brief from the evidence pack.
 
 ## Project layout
 
@@ -136,9 +135,9 @@ Exactly seven tools are exposed:
 | company_overview | Aggregate experience counts, roles, rounds, technologies, questions, and sources. |
 | compare_companies | Compare two companies and shared/different technologies. |
 | data_status | Show experience count, page states, and latest crawl timestamp. |
-| prepare_for_company | Run the bounded LangGraph preparation agent. |
+| prepare_for_company | Return a source-linked evidence pack from local SQLite records. |
 
-Search returns cards first; clients can fetch only the records they need. Every tool reads local data except prepare_for_company, which may perform one bounded company-specific crawl.
+All seven tools read local SQLite data. prepare_for_company searches company records and returns a compact evidence pack; it does not crawl or call a model.
 
 Run the stdio server:
 
@@ -160,23 +159,11 @@ VS Code MCP configuration example (replace the command with the path to your env
 
 For ChatGPT, use an HTTP deployment only after checking the current custom-connector availability and authentication requirements for the account.
 
-## LangGraph preparation agent
+## Client-side preparation
 
-The graph performs:
+prepare_for_company is a deterministic, database-only tool. prep.py builds short keyword queries, searches the requested company, loads the best matching full records, and returns deduplicated rounds, questions, technologies, tips, and source URLs. It never calls a model, crawls, or accesses the network.
 
-    plan -> retrieve -> grade
-                     | enough -> synthesize -> end
-                     | retry  -> rewrite -> retrieve
-                     | crawl  -> crawl company -> retrieve
-                     | give_up -> honest no-data result -> end
-
-The state tracks company, role, focus, queries, hits, retrieval attempts, whether a crawl ran, verdict, trace, and brief. Retrieval is capped at three attempts. At most one company-specific crawl is allowed, capped at 20 pages and 60 seconds. The graph grades evidence with deterministic rules; it does not ask a small LLM to judge whether evidence is sufficient.
-
-If an LLM provider and model are configured, LangChain structured output creates a Pydantic Brief. The prompt restricts content to supplied records and returned source URLs are filtered to those records. With no LLM configured, the agent still searches, rewrites, crawls within its bounds, and returns grouped source evidence.
-
-Ollama is a separate application, not installed by requirements.txt. langchain-ollama is the Python integration; install and run Ollama separately and pull a model before setting LLM_PROVIDER=ollama and LLM_MODEL. Other providers require their own LangChain integration package.
-
-Each agent invocation gets a unique thread id and a SQLite LangGraph checkpointer.
+The skill at .github/skills/prepare-for-company/SKILL.md tells Copilot to call this tool and write the final brief from the returned evidence. The agent/ directory remains in the repository but is not imported by the active MCP server.
 
 ## Configuration
 
@@ -194,9 +181,9 @@ Each agent invocation gets a unique thread id and a SQLite LangGraph checkpointe
 | HOST | 127.0.0.1 | HTTP bind host |
 | PORT | 8000 | HTTP port |
 | MCP_AUTH_TOKEN | unset | Optional bearer token; required for non-loopback HTTP bind |
-| LLM_PROVIDER / LLM_MODEL | unset | Optional model |
 
-AGENT_CRAWL_MAX_PAGES and AGENT_CRAWL_TIMEOUT_SECONDS configure the agent crawl, but values are clamped to 20 pages and 60 seconds.
+
+
 
 ## Tests and evaluation
 
@@ -204,13 +191,13 @@ Run offline unit tests:
 
     pytest -q
 
-Tests cover parser fixtures, URL discovery/canonicalization, content-hash upserts, FTS search and sanitization, seen-state retries, host rejection, analytics, and agent grading/loop caps. They do not crawl the live site.
+Tests cover parser fixtures, URL discovery/canonicalization, content-hash upserts, FTS search, seen-state, analytics, evidence-pack deduplication and limits, import isolation, and the MCP tool response. They do not crawl the live site.
 
 The fixed 11-question set is in eval/questions.yaml. After filling the local database, run:
 
     python -m eval.run_eval
 
-The report compares plain-search and agent hit rates and includes source counts, average trace steps, and the number of questions that needed a crawl. Do not commit a hit-rate claim until the evaluation has run against a populated, reproducible database.
+The retained eval runner still measures the previous LangGraph experiment; it does not evaluate the active deterministic evidence-pack tool. Do not use its scores to claim performance for prepare_for_company.
 
 ## Migration and removed components
 
@@ -220,4 +207,4 @@ Before production use, verify visible article extraction, robots.txt failure beh
 
 ## Resume framing
 
-Only make claims you have actually measured. Once verified, the implementation can be described as a seven-tool FastMCP server, a Crawl4AI incremental crawler, SQLite FTS5 BM25 search, and a bounded source-grounded LangGraph prep agent evaluated on a fixed question set.
+Only make claims you have actually measured. The active implementation can be described as a seven-tool FastMCP server, a Crawl4AI CLI crawler, SQLite FTS5 search, and a deterministic evidence-pack tool for client-side interview preparation.
