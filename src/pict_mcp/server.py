@@ -13,7 +13,7 @@ def _build_server() -> FastMCP:
         "name": "PICT Interview Agent",
         "instructions": (
             "Search stored PICT interview experiences. Use search_experiences first, then "
-            "get_experience for full details. Use prepare_for_company for a source-grounded prep brief. "
+            "get_experience for full details. Use prepare_for_company for a source-grounded evidence pack. "
             "Missing values are null, never guessed."
         ),
     }
