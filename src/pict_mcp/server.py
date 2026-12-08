@@ -1,10 +1,13 @@
 from __future__ import annotations
 
-from fastmcp import FastMCP
+from typing import Annotated, Literal
 
-from .prep import build_prep_pack
+from fastmcp import FastMCP
+from pydantic import Field
+
 from .analytics import company_overview as build_overview, compare_companies as build_comparison
 from .config import settings
+from .prep import build_prep_pack
 from .store import Store
 
 
@@ -12,8 +15,10 @@ def _build_server() -> FastMCP:
     options = {
         "name": "PICT Interview Agent",
         "instructions": (
-            "Search stored PICT interview experiences. Use search_experiences first, then "
-            "get_experience for full details. Use prepare_for_company for a source-grounded evidence pack. "
+            "Search stored PICT interview experiences. Use search_experiences for targeted discovery, "
+            "then get_experience for full details. Use prepare_for_company for a source-grounded evidence pack. "
+            "Use company_overview and compare_companies for aggregate comparisons. "
+            "All tools read local SQLite data; none of the tools crawl or call an LLM. "
             "Missing values are null, never guessed."
         ),
     }
@@ -37,14 +42,25 @@ def _store() -> Store:
     return Store(settings.db_path)
 
 
-@mcp.tool()
-def search_experiences(query: str = "", company: str | None = None,
-                       role_family: str | None = None, batch: str | None = None,
-                       limit: int = 10) -> dict:
-    """Search local PICT interview records by keywords and filters.
+def _required_text(value: str, field_name: str) -> str:
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError(f"{field_name} must not be empty.")
+    return cleaned
 
-    Start here to find compact experience cards and source URLs, then call get_experience
-    with an id to retrieve full rounds, questions, tips, and comments.
+
+@mcp.tool()
+def search_experiences(
+    query: Annotated[str, Field(description="FTS keywords. May be empty when filtering only by company, role family, or batch.")] = "",
+    company: Annotated[str | None, Field(description="Optional company name filter.")] = None,
+    role_family: Annotated[str | None, Field(description="Optional normalized role-family filter, such as backend, frontend, data, or embedded.")] = None,
+    batch: Annotated[str | None, Field(description="Optional batch or graduation-year filter, for example 2027.")] = None,
+    limit: Annotated[int, Field(ge=1, le=50, description="Maximum compact experience cards to return (1–50).")] = 10,
+) -> dict:
+    """Search local PICT interview records by keywords and optional filters.
+
+    Returns compact cards and source URLs. Use get_experience with a returned id to
+    retrieve full rounds, questions, tips, and comments.
     """
     with _store() as store:
         hits = store.search(query, company, role_family, batch, limit)
@@ -53,29 +69,39 @@ def search_experiences(query: str = "", company: str | None = None,
 
 
 @mcp.tool()
-def get_experience(id: str = "", url: str = "", include: list[str] | None = None) -> dict:
-    """Read a stored full interview record by id or canonical source URL.
+def get_experience(
+    id: Annotated[str, Field(description="Experience id returned by search_experiences. Provide exactly one of id or url.")] = "",
+    url: Annotated[str, Field(description="Canonical PICT interview source URL. Provide exactly one of id or url.")] = "",
+    include: Annotated[
+        list[Literal["rounds", "questions", "tips", "comments"]] | None,
+        Field(description="Optional sections to return. Omit to return the complete stored record.")
+    ] = None,
+) -> dict:
+    """Read one stored interview by id or source URL.
 
-    Use the id or URL from search_experiences. Optionally select rounds, questions, tips,
-    and comments; without include the complete stored record is returned.
+    Exactly one of id or url is required. When include is supplied, only the selected
+    rounds, questions, tips, and/or comments are returned.
     """
+    if bool(id) == bool(url):
+        raise ValueError("Provide exactly one of id or url.")
     with _store() as store:
         record = store.get_experience(experience_id=id or None, url=url or None)
     if not record:
         return {"found": False, "message": "No stored experience matched that id or URL."}
     if include is not None:
-        allowed = {"rounds", "questions", "tips", "comments"}
         return {
             "found": True, "id": record["id"], "company": record["company"],
             "source_url": record["source_url"],
-            **{name: record.get(name) for name in include if name in allowed},
+            **{name: record.get(name) for name in include},
         }
     return {"found": True, "experience": record}
 
 
 @mcp.tool()
-def list_companies(min_count: int = 1) -> dict:
-    """List companies and their stored experience counts.
+def list_companies(
+    min_count: Annotated[int, Field(ge=1, description="Only list companies with at least this many stored experiences.")] = 1,
+) -> dict:
+    """List companies and exact stored experience counts.
 
     Use after an empty company search to discover which companies are present locally.
     """
@@ -85,20 +111,33 @@ def list_companies(min_count: int = 1) -> dict:
 
 
 @mcp.tool()
-def company_overview(company: str, topic: str | None = None) -> dict:
-    """Aggregate stored experience counts, roles, average rounds, technologies, questions, and sources.
+def company_overview(
+    company: Annotated[str, Field(min_length=1, description="Company name to summarize.")],
+    topic: Annotated[str | None, Field(description="Optional case-insensitive filter over questions, tips, and round names/descriptions.")] = None,
+) -> dict:
+    """Aggregate stored company interviews.
 
-    Optionally filter records to a topic appearing in the interview's questions, rounds, or tips.
+    experience_count is the total stored count. Aggregates use the most recent 50
+    records at most; records_analyzed and is_sampled describe that scope.
     """
     with _store() as store:
-        return build_overview(store, company, topic)
+        return build_overview(store, _required_text(company, "company"), topic)
 
 
 @mcp.tool()
-def compare_companies(company_a: str, company_b: str) -> dict:
-    """Compare two companies using stored PICT records, including common and unique technologies."""
+def compare_companies(
+    company_a: Annotated[str, Field(min_length=1, description="First company name.")],
+    company_b: Annotated[str, Field(min_length=1, description="Second company name.")],
+) -> dict:
+    """Compare two companies using local records.
+
+    Technology comparisons use the top technologies from each company's most recent
+    sample of up to 50 records; each overview reports its own sampling scope.
+    """
     with _store() as store:
-        return build_comparison(store, company_a, company_b)
+        return build_comparison(
+            store, _required_text(company_a, "company_a"), _required_text(company_b, "company_b")
+        )
 
 
 @mcp.tool()
@@ -109,11 +148,19 @@ def data_status() -> dict:
 
 
 @mcp.tool()
-def prepare_for_company(company: str, role: str | None = None,
-                         focus: str | None = None, max_experiences: int = 5) -> dict:
-    """Returns evidence for the client model to summarize. Never invents data."""
+def prepare_for_company(
+    company: Annotated[str, Field(min_length=1, description="Company name as it appears in PICT interview records.")],
+    role: Annotated[str | None, Field(description="Optional target role, used to narrow local evidence.")] = None,
+    focus: Annotated[str | None, Field(description="Optional preparation focus, such as DSA, backend, or system design.")] = None,
+    max_experiences: Annotated[int, Field(ge=1, le=8, description="Maximum distinct interview records to include (1–8).")] = 5,
+) -> dict:
+    """Returns evidence for the client model to summarize. Never invents data.
+
+    Searches local SQLite records only. Returns aggregated evidence plus per-interview
+    context that keeps rounds and questions associated with their source experience.
+    """
     with _store() as store:
-        return build_prep_pack(store, company, role, focus, max_experiences)
+        return build_prep_pack(store, _required_text(company, "company"), role, focus, max_experiences)
 
 
 if __name__ == "__main__":
