@@ -132,10 +132,10 @@ Exactly seven tools are exposed:
 | search_experiences | Search compact cards by query, company, role family, and batch. |
 | get_experience | Retrieve full stored data by id or URL, optionally selecting sections. |
 | list_companies | List companies and local experience counts. |
-| company_overview | Aggregate experience counts, roles, rounds, technologies, questions, and sources. |
-| compare_companies | Compare two companies and shared/different technologies. |
+| company_overview | Aggregate company interview data; reports the exact stored count and the scope of its recent-record sample. |
+| compare_companies | Compare two companies using each company's recent-record sample and expose the sampling scope. |
 | data_status | Show experience count, page states, and latest crawl timestamp. |
-| prepare_for_company | Return a source-linked evidence pack from local SQLite records. |
+| prepare_for_company | Return aggregated evidence plus per-interview rounds, questions, and source links from local SQLite records. |
 
 All seven tools read local SQLite data. prepare_for_company returns a compact evidence pack; it does not crawl or call a model.
 
@@ -161,7 +161,11 @@ For ChatGPT, use an HTTP deployment only after checking the current custom-conne
 
 ## Client-side preparation
 
-prep.py builds short keyword searches, loads matching full records, and returns deduplicated rounds, questions, technologies, tips, and source URLs. The skill at .github/skills/prepare-for-company/SKILL.md tells Copilot to summarize only that evidence.
+For a direct interview-preparation request, call `prepare_for_company` with the company and any supplied role or focus. The tool searches local SQLite only and returns at most eight experiences. Its `evidence` array keeps each experience's role, batch, date, rounds, round-level questions, top-level questions, technologies, tips, and source URL together. The aggregate `rounds`, `questions`, and `tips` fields are deduplicated and retain all supporting source URLs. `technology_frequency` counts distinct experiences, not repeated mentions inside one record.
+
+The skill at `.github/skills/prepare-for-company/SKILL.md` guides Copilot on tool selection, evidence attribution, handling missing data, and writing a grounded preparation brief. It explicitly distinguishes candidate-reported experiences from official or guaranteed interview questions.
+
+`company_overview` reports the exact total in `experience_count`, but analyzes at most the 50 most recent records. `records_analyzed`, `company_records_analyzed`, and `is_sampled` make that scope explicit. `compare_companies` inherits the same scope in each company result.
 
 ## Retained LangGraph experiment (not used by the MCP server)
 
@@ -208,7 +212,7 @@ Run offline unit tests:
 
     pytest -q
 
-Tests cover parser fixtures, URL discovery/canonicalization, content-hash upserts, FTS search, seen-state, analytics, prep-pack aggregation, import isolation, and the MCP tool response. They do not crawl the live site.
+Tests cover parser fixtures, URL discovery/canonicalization, content-hash upserts, FTS search, seen-state, analytics totals and sampling scope, prep-pack aggregation and per-interview evidence, import isolation, MCP tool invocation, and exposed input-schema constraints. They do not crawl the live site.
 
 The fixed 11-question set is in eval/questions.yaml. After filling the local database, run:
 
