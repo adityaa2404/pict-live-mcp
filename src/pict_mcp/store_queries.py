@@ -67,6 +67,15 @@ class StoreQueries:
         ).fetchall()
         return [json.loads(row[0]) for row in rows]
 
+    def count_experiences(self, company: str) -> int:
+        """Return the total number of stored experiences matching a company name."""
+        slug = slugify(company)
+        row = self.conn.execute(
+            "SELECT COUNT(*) FROM experiences WHERE company_slug=? OR company_slug LIKE ?",
+            (slug, slug + "%"),
+        ).fetchone()
+        return int(row[0])
+
     def page_counts(self) -> dict[str, int]:
         return {row["status"]: row["n"] for row in self.conn.execute(
             "SELECT status,COUNT(*) AS n FROM pages GROUP BY status"
