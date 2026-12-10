@@ -196,7 +196,6 @@ async function companyOverview(
       }
       if (questions.length >= 30) break;
     }
-    if (questions.length >= 30) break;
   }
 
   const topTechnologies = [...technologyCounts.entries()]
