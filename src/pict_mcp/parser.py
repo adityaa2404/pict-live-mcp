@@ -7,7 +7,7 @@ from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
 
-from .models import Comment, Interview, RoundDetail
+from .models import Interview, RoundDetail
 from .parser_helpers import ParserHelpers
 
 
@@ -157,12 +157,6 @@ class InterviewParser(ParserHelpers):
                 if sibling:
                     tips.extend(InterviewParser._text(li) for li in sibling.select("li"))
 
-        comments = []
-        for node in soup.select(".comment, .user-comment, [data-testid*='comment']"):
-            text = InterviewParser._text(node)
-            if text:
-                comments.append(Comment(text=text))
-
         canonical = soup.select_one("link[rel='canonical']")
         candidate_source_url = (
             (canonical.get("href") if canonical else None) or source_url
@@ -191,7 +185,6 @@ class InterviewParser(ParserHelpers):
             technologies=InterviewParser._unique(technologies),
             questions=InterviewParser._unique(questions + [q for item in rounds for q in item.questions]),
             tips=InterviewParser._unique(tips),
-            comments=comments,
             reads=reads,
         )
 
