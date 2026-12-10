@@ -199,7 +199,7 @@ language sql
 stable
 security definer
 set search_path = public, pg_temp
-as $
+as $$
     select jsonb_build_object(
         'experience_count', (select count(*) from public.interviews),
         'pages_by_status', coalesce((
