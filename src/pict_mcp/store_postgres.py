@@ -288,11 +288,11 @@ class PostgresStore:
                    end as rank
               from public.interviews i
              where (%s = '' or i.search_vector @@ websearch_to_tsquery('english', %s))
-               and (%s is null or i.company_slug = %s
-                    or i.company_slug like %s || '%%'
-                    or i.company OPERATOR(extensions.%%) %s)
-               and (%s is null or i.role_family = lower(%s))
-               and (%s is null or i.batch = %s)
+               and (%s::text is null or i.company_slug = %s::text
+                    or i.company_slug like %s::text || '%%'
+                    or i.company OPERATOR(extensions.%%) %s::text)
+               and (%s::text is null or i.role_family = lower(%s::text))
+               and (%s::text is null or i.batch = %s::text)
              order by rank desc, i.interview_date desc nulls last, i.company
              limit %s
             """,
