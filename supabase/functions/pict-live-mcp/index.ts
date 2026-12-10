@@ -15,7 +15,9 @@ const USER_LIMIT = 60;
 const MAX_BODY_BYTES = 256 * 1024;
 if (!supabaseUrl || !supabaseAnonKey) throw new Error('Missing Supabase URL or publishable key.');
 
-type AppEnv = { Variables: { userId: string; accessToken: string } };\n\nconst app = new Hono<AppEnv>();
+type AppEnv = { Variables: { userId: string; accessToken: string } };
+
+const app = new Hono<AppEnv>();
 app.use('*', cors({
   origin: (origin) => !origin ? '' : (allowedOrigins.length === 0 || allowedOrigins.includes(origin) ? origin : ''),
   allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
