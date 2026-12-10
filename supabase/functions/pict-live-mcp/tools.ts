@@ -454,8 +454,8 @@ export function registerPictTools(server: McpServer, db: SupabaseClient): void {
         if (parsed.protocol !== 'https:' || !['www.pict.live', 'pict.live'].includes(parsed.hostname.toLowerCase()) || !parsed.pathname.startsWith('/single/')) {
           throw new Error('URL must be an HTTPS PICT Live /single/ experience URL.');
         }
-        parsed.search = ''; parsed.hash = ''; parsed.pathname = parsed.pathname.replace(/\\/+$/, '');
-        sourceUrl = parsed.toString().replace(/\\/$/, '');
+        parsed.search = ''; parsed.hash = ''; parsed.pathname = parsed.pathname.replace(/\/+$/, '');
+        sourceUrl = parsed.toString().replace(/\/$/, '');
       }
       const { data, error } = await db.rpc('get_experience', { p_id: id || null, p_source_url: sourceUrl });
       if (error) throw new Error('Experience lookup failed. Verify the ID or canonical PICT Live URL and retry.');
