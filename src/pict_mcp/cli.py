@@ -9,7 +9,7 @@ from .crawler import Crawler
 from .discovery import discover, discover_company
 from .ingest import crawl
 from .parser import InterviewParser
-from .store import Store
+from .store import create_store
 from .seen import make_seen_store
 
 
@@ -21,7 +21,7 @@ def _crawler():
 
 
 async def run_crawl(max_pages: int, company: str | None = None) -> dict:
-    with Store(settings.db_path) as store:
+    with create_store(settings.db_path, settings.database_url) as store:
         async with _crawler() as crawler:
             found = await (
                 discover_company(crawler, settings.pict_base_url, company)
@@ -53,7 +53,7 @@ def main():
     commands.add_parser("stats", help="Show local crawl statistics.")
     args = parser.parse_args()
     if args.command == "stats":
-        with Store(settings.db_path) as store:
+        with create_store(settings.db_path, settings.database_url) as store:
             result = store.data_status()
     elif args.command == "crawl":
         result = asyncio.run(run_crawl(max(0, args.max)))

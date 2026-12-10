@@ -1,231 +1,277 @@
-# PICT Interview Agent (MCP)
+# PICT Live MCP
 
-A lean MCP server that stores PICT interview experiences in SQLite, crawls pict.live with Crawl4AI only, and exposes seven focused tools. The preparation tool returns local evidence for the client model to summarize.
+A source-grounded interview intelligence service for PICT Live. The repository separates **Python batch ingestion** from the **remotely hosted MCP runtime**.
 
-This rebuild replaces the old multi-source implementation. PICT is the only source. The old full implementation is preserved on the legacy/full-version branch.
+- Python + Crawl4AI discovers, fetches and parses PICT Live interview experiences.
+- Supabase PostgreSQL stores the normalized interview records, page state and full-text search index.
+- A Deno Edge Function exposes seven MCP tools over Streamable HTTP.
+- MCP clients perform the final natural-language synthesis from returned evidence.
 
-## Design rules
-
-1. The MCP server answers questions from SQLite. Full crawls run from a CLI.
-2. SQLite is the source of truth for parsed records, FTS search, and seen-state.
-3. Crawl4AI is the only page-fetching implementation.
-4. MCP tools are small, bounded, and documented through their docstrings.
-5. The MCP preparation tool is deterministic; the client model writes the final brief.
-6. Missing source values stay null. Answers cite source URLs.
-7. Redis is optional and used only as a shared seen-state mirror.
+The online MCP path never crawls PICT Live. A user search reads Supabase only.
 
 ## Architecture
 
-Offline ingestion:
+```text
+                 BATCH INGESTION (Python)
+ PICT Live -> discovery -> Crawl4AI -> parser -> ingest
+                                                   |
+                                                   v
+                                      Supabase PostgreSQL
+                                   pages + interviews + FTS
+                                                   ^
+                                                   |
+                   ONLINE MCP (Deno)               |
+ VS Code / ChatGPT -> Supabase Edge Function ------+
+                      Streamable HTTP
+                             |
+                       seven MCP tools
+                             |
+                    structured source evidence
+                             |
+                         client LLM
+```
 
-    python -m pict_mcp.cli crawl
-      -> discovery.py (sitemap + company directory)
-      -> crawler.py (Crawl4AI)
-      -> parser.py (HTML -> Interview)
-      -> ingest.py (one page at a time)
-      -> store.py (SQLite + FTS5 + seen-state)
+One full ingestion **run** is a batch job, not one HTTP request. The job makes the requests needed to discover and fetch all eligible pages. After the data is stored, MCP calls do not access PICT Live.
 
-Online MCP server:
+## Current supported dataset
 
-    VS Code / ChatGPT -> server.py (FastMCP: stdio or HTTP)
-      -> 6 database tools + prepare_for_company
-      -> prep.py -> SQLite evidence pack
+The active Python parser and the seven MCP tools currently cover PICT Live interview experiences under `/single/<slug>`, discovered through the sitemap and company directory.
 
-The server does not call an LLM or access the network during tool requests. The client model writes the final preparation brief.
+Placement-year tables, feed-specific records and standalone company-page metadata are not yet separate parsed datasets. They should be added as distinct domain models and tables rather than mixed into the interview record.
 
-## Project layout
+Candidate profile fields such as email and CGPA are intentionally not extracted.
 
-    pyproject.toml
-    requirements.txt
-    .env.example
-    data/                         # local database, gitignored
-    src/pict_mcp/
-      config.py
-      models.py
-      parser.py
-      parser_helpers.py
-      discovery.py
-      crawler.py
-      store.py
-      store_core.py
-      store_queries.py
-      store_utils.py
-      seen.py
-      ingest.py
-      cli.py
-      analytics.py
-      agent/
-        llm.py
-        checkpointing.py
-        graph.py
-      server.py
-    eval/
-      questions.yaml
-      run_eval.py
-    tests/
+## Repository layout
 
-## SQLite model
+```text
+src/pict_mcp/
+  crawler.py                 # Crawl4AI lifecycle, pacing, retries
+  discovery.py               # Sitemap and company-directory discovery
+  parser.py                  # PICT article -> Interview
+  parser_helpers.py
+  ingest.py                  # Fetch, parse, persist each page
+  cli.py                     # Batch ingestion entry point
+  models.py                  # Pydantic domain models
+  store.py                   # SQLite store + backend factory
+  store_core.py              # SQLite schema and writes
+  store_queries.py            # SQLite queries
+  store_postgres.py           # Supabase Postgres ingestion adapter
+  store_utils.py
+  seen.py                    # SQLite, Postgres and optional Redis seen-state
+  analytics.py
+  prep.py                     # Existing Python evidence-pack implementation
+  server.py                   # Local Python FastMCP server
 
-The database defaults to data/pict.sqlite.
+supabase/
+  config.toml
+  migrations/
+  functions/pict-live-mcp/
+    deno.json
+    index.ts                  # Deno Edge Function + Streamable HTTP
+    tools.ts                  # Port of the seven MCP tools
 
-- pages stores canonical URL, discovered/parsed/rejected/failed status, content hash, failure count, last error, and first/last/changed timestamps.
-- experiences stores one complete Interview JSON record per source URL plus company, role, batch, and branch fields.
-- exp_fts is an FTS5 virtual table over company, role, technologies, questions, rounds, and tips.
+tests/
+.github/workflows/ci.yml
+.env.example
+pyproject.toml
+requirements.txt
+```
 
-FTS queries are tokenized and quoted before being passed to SQLite. Search results are compact cards; get_experience returns the full stored record without a network request. Content hashes distinguish created, unchanged, and updated records.
+## Data model
 
-The parser retains the existing PICT article-template handling, including current /single/ articles that do not use an h1. Personal profile, email, and CGPA extraction are not part of this product.
+The Supabase migration creates:
 
-## Crawling and discovery
+### `pages`
 
-Crawl4AI is the only network fetcher. One AsyncWebCrawler is reused per run. The wrapper enforces:
-- HTTP(S) URLs on the configured PICT host only;
-- configurable concurrency (default 2);
-- minimum spacing between request starts (default 0.5 seconds);
-- Crawl4AI robots.txt checking and an identifying User-Agent;
-- bounded retries, stopping early for non-retryable 4xx responses.
+Tracks each discovered URL, crawl status, content hash, failure count, last error and crawl timestamps.
 
-Discovery checks sitemap.xml and sitemap indexes first, then /companies and each company page for /single/ links. Company cards' advertised interview counts are retained so the CLI can report expected-versus-found coverage. Sitemap omissions do not prevent company-page discovery.
+### `interviews`
 
-Each parsed page is persisted immediately, so a stopped run keeps completed work. A rerun prioritizes newly discovered pages, retryable failures/rejections, and then stale parsed pages after the revisit interval. Failed/rejected pages are retried up to three times in normal full-site runs. An explicitly requested company crawl can revisit that company's pages.
+Stores the stable experience ID, source URL, company, company slug, role, role family, employment type, batch, branch, interview date, publication date and the complete structured interview JSON.
 
-Robots behaviour must be checked against the installed Crawl4AI version and the site's current policy before increasing crawl rates. Do not bypass robots.txt or increase concurrency simply to improve a benchmark.
+A generated `tsvector` column indexes company, role and the complete extracted JSON record. GIN indexes support full-text lookup; `pg_trgm` supports fuzzy company-name matching.
 
-## Seen-state and Redis
+The migration also creates bounded read-only RPCs for interview search, company listing, company records, company counts and data status.
 
-SqliteSeenStore is the default and uses the pages table. RedisSeenStore is optional: one Redis hash per URL plus one set of URL keys, containing page state only. Searchable interview data always stays in SQLite.
+## Storage backends
 
-Use SQLite alone on a local laptop. Redis is useful when multiple crawler processes need shared seen-state or a deployment has ephemeral disk. Install the extra with:
+The Python crawler supports two storage modes:
 
-    pip install -e ".[redis]"
+| Mode | Configuration | Use |
+|---|---|---|
+| SQLite | `DATABASE_URL` unset | Local development and tests |
+| Supabase Postgres | `DATABASE_URL` set | Shared ingestion database |
 
-The SQLite database still needs persistent storage.
+The `PostgresStore` adapter implements the same ingestion-facing operations as the SQLite store. The crawler, discovery and parser remain Python modules and do not need to know which storage backend is active.
 
-## Setup and CLI
+The database connection string is used only by the Python ingestion worker. Use the Supabase **Session Pooler** connection string for IPv4-only runners such as GitHub Actions. Keep the database password in a local `.env` file or GitHub Actions secret; never commit it.
 
-    python -m venv .venv
-    # Windows PowerShell:
-    .venv\Scripts\Activate.ps1
-    # macOS/Linux:
-    source .venv/bin/activate
+### Install Python dependencies
 
-    pip install -r requirements.txt
-    pip install -e ".[dev]"
-    crawl4ai-setup
-    # Windows: Copy-Item .env.example .env
-    # macOS/Linux: cp .env.example .env
+Core ingestion and local FastMCP development:
 
-Run:
+```bash
+pip install -r requirements.txt
+pip install -e ".[dev]"
+crawl4ai-setup
+```
 
-    python -m pict_mcp.cli crawl --max 100
-    python -m pict_mcp.cli crawl-company "Zensar"
-    python -m pict_mcp.cli stats
+Postgres ingestion:
 
-The server never performs a full crawl. The CLI is the normal ingestion entry point.
+```bash
+pip install -e ".[postgres]"
+```
+
+The retained LangGraph experiment is optional:
+
+```bash
+pip install -e ".[agent]"
+```
+
+LangGraph and LangChain are not required by the active Deno MCP runtime or the core crawler installation.
+
+## Configure Python ingestion
+
+Copy `.env.example` to `.env`. For local SQLite, leave `DATABASE_URL` unset.
+
+For Supabase Postgres, set:
+
+```env
+DATABASE_URL=postgresql://postgres.<project-ref>:<password>@<session-pooler-host>:5432/postgres
+```
+
+Use the exact connection string from Supabase Dashboard → Connect → Session Pooler. URL-encode special characters in the password.
+
+Run a batch crawl:
+
+```bash
+python -m pict_mcp.cli crawl --max 5000
+python -m pict_mcp.cli stats
+```
+
+The crawler discovers interview pages and persists each parsed experience as it completes. A later run can revisit new or stale URLs. The MCP tools never start a crawl.
+
+## Supabase setup
+
+### Prerequisites
+
+- A Supabase project.
+- Supabase CLI.
+- Deno 2.
+- Docker or a compatible runtime for local Supabase development.
+- Node.js 20+ for the Supabase CLI.
+
+### Apply the schema
+
+Authenticate and link the repository:
+
+```bash
+supabase login
+supabase link --project-ref <your-project-ref>
+```
+
+Apply the migration:
+
+```bash
+supabase db push
+```
+
+For local development:
+
+```bash
+supabase start
+supabase db reset
+```
+
+The migration enables RLS and grants the anonymous role **SELECT only** on the interview and page tables. The read RPCs execute as the caller and are also read-only. The Python ingestion connection writes directly using the database credentials.
+
+### Run the Edge Function locally
+
+```bash
+supabase functions serve --no-verify-jwt pict-live-mcp
+```
+
+The MCP endpoint is:
+
+```text
+http://localhost:54321/functions/v1/pict-live-mcp
+```
+
+The function expects the Supabase project URL and anon/publishable key in its Edge Function environment. Supabase provides these project values to hosted functions; check the local function environment when running the local stack.
+
+### Deploy
+
+```bash
+supabase functions deploy --no-verify-jwt pict-live-mcp
+```
+
+The deployed endpoint is:
+
+```text
+https://<project-ref>.supabase.co/functions/v1/pict-live-mcp
+```
+
+The function uses the official MCP TypeScript SDK and a stateless Streamable HTTP transport. It creates a server/transport per request, which avoids relying on in-memory sessions across Edge Function invocations.
+
+**Authentication is intentionally disabled for this public read-only MCP endpoint.** The function uses the Supabase anon/publishable key, not the service-role key. RLS and SQL grants restrict the runtime to reading the interview dataset. Do not put the database password or service-role key in the Edge Function's client-facing configuration.
 
 ## MCP tools
 
-Exactly seven tools are exposed:
+The Deno server ports the existing seven tools:
 
 | Tool | Purpose |
 |---|---|
-| search_experiences | Search compact cards by query, company, role family, and batch. |
-| get_experience | Retrieve full stored data by id or URL, optionally selecting sections. |
-| list_companies | List companies and local experience counts. |
-| company_overview | Aggregate company interview data; reports the exact stored count and the scope of its recent-record sample. |
-| compare_companies | Compare two companies using each company's recent-record sample and expose the sampling scope. |
-| data_status | Show experience count, page states, and latest crawl timestamp. |
-| prepare_for_company | Return aggregated evidence plus per-interview rounds, questions, and source links from local SQLite records. |
+| `search_experiences` | Full-text search with company, role-family and batch filters |
+| `get_experience` | Retrieve a complete record by ID or URL |
+| `list_companies` | List companies and stored experience counts |
+| `company_overview` | Aggregate up to the 50 most recent company experiences |
+| `compare_companies` | Compare company interview patterns |
+| `data_status` | Report stored record count, page statuses and last crawl time |
+| `prepare_for_company` | Build a deterministic, source-linked evidence pack |
 
-All seven tools read local SQLite data. prepare_for_company returns a compact evidence pack; it does not crawl or call a model.
+### Search behavior
 
-Run the stdio server:
+- PostgreSQL `websearch_to_tsquery` supports natural web-style boolean syntax and English stemming.
+- `ts_rank_cd` ranks full-text matches.
+- `pg_trgm` provides fuzzy company-name matching.
+- Search limits are bounded to 50 records.
+- Preparation is limited to eight distinct experiences.
+- Company overview and comparison inspect up to the 50 most recent records and report that scope.
 
-    python -m pict_mcp.server
+The Deno tools preserve interview/source relationships in the preparation evidence. They do not call an LLM or access the PICT website.
 
-For local HTTP testing set MCP_TRANSPORT=http in .env, then run the same command. Set MCP_AUTH_TOKEN to a long random secret; clients must send it as a Bearer token. When binding HOST to a non-loopback interface, startup refuses to proceed without the token. FastMCP's static token verifier is a lightweight personal-development safeguard, not production authentication: do not expose it to untrusted users. For public hosting, configure a proper OAuth/JWT verifier and apply TLS, rate limiting, and access controls at a trusted reverse proxy.
+## Local Python FastMCP server
 
-VS Code MCP configuration example (replace the command with the path to your environment's Python executable):
+The existing Python FastMCP server remains available for local development and SQLite-based testing:
 
-    {
-      "servers": {
-        "pict-interviews": {
-          "type": "stdio",
-          "command": "PATH_TO_VENV_PYTHON",
-          "args": ["-m", "pict_mcp.server"]
-        }
-      }
-    }
+```bash
+python -m pict_mcp.server
+```
 
-For ChatGPT, use an HTTP deployment only after checking the current custom-connector availability and authentication requirements for the account.
+It is not the deployed Supabase endpoint. The Deno Edge Function is the remote production entry point.
 
-## Client-side preparation
+## Tests and validation
 
-For a direct interview-preparation request, call `prepare_for_company` with the company and any supplied role or focus. The tool searches local SQLite only and returns at most eight experiences. Its `evidence` array keeps each experience's role, batch, date, rounds, round-level questions, top-level questions, technologies, tips, and source URL together. The aggregate `rounds`, `questions`, and `tips` fields are deduplicated and retain all supporting source URLs. `technology_frequency` counts distinct experiences, not repeated mentions inside one record.
+Run Python tests:
 
-The skill at `.github/skills/prepare-for-company/SKILL.md` guides Copilot on tool selection, evidence attribution, handling missing data, and writing a grounded preparation brief. It explicitly distinguishes candidate-reported experiences from official or guaranteed interview questions.
+```bash
+pytest -q
+```
 
-`company_overview` reports the exact total in `experience_count`, but analyzes at most the 50 most recent records. `records_analyzed`, `company_records_analyzed`, and `is_sampled` make that scope explicit. `compare_companies` inherits the same scope in each company result.
+CI also type-checks the Deno Edge Function with `deno check`.
 
-## Retained LangGraph experiment (not used by the MCP server)
+The current tests are offline. A green CI run does not prove that a remote Supabase project has been linked, that its migration has been applied, that a live PICT crawl succeeded, or that an external MCP client has completed an end-to-end session. Those deployment checks must be run against the configured project.
 
-The agent/ implementation and the evaluation script are retained for reference. The active prepare_for_company tool does not import or call them.
+## Next scope extension
 
+The next dataset extension should model PICT placement-year statistics separately (for example, academic year, company, branch-wise offers and package data). That requires a placement-page parser, database migration and dedicated MCP search/analytics tools. Do not store placement statistics as fake interview experiences.
 
-The graph performs:
+## Design principles
 
-    plan -> retrieve -> grade
-                     | enough -> synthesize -> end
-                     | retry  -> rewrite -> retrieve
-                     | crawl  -> crawl company -> retrieve
-                     | give_up -> honest no-data result -> end
-
-The state tracks company, role, focus, queries, hits, retrieval attempts, whether a crawl ran, verdict, trace, and brief. Retrieval is capped at three attempts. At most one company-specific crawl is allowed, capped at 20 pages and 60 seconds. The graph grades evidence with deterministic rules; it does not ask a small LLM to judge whether evidence is sufficient.
-
-If an LLM provider and model are configured, LangChain structured output creates a Pydantic Brief. The prompt restricts content to supplied records and returned source URLs are filtered to those records. With no LLM configured, the agent still searches, rewrites, crawls within its bounds, and returns grouped source evidence.
-
-Ollama is a separate application, not installed by requirements.txt. langchain-ollama is the Python integration; install and run Ollama separately and pull a model before setting LLM_PROVIDER=ollama and LLM_MODEL. Other providers require their own LangChain integration package.
-
-Each agent invocation gets a unique thread id and a SQLite LangGraph checkpointer.
-
-## Configuration
-
-| Setting | Default | Purpose |
-|---|---|---|
-| PICT_BASE_URL | https://www.pict.live | Source host |
-| CRAWL_USER_AGENT | PICTInterviewMCPBot/0.1 | Crawler identity |
-| CRAWL_CONCURRENCY | 2 | Maximum concurrent fetches |
-| CRAWL_MIN_DELAY_SECONDS | 0.5 | Spacing between requests |
-| CRAWL_TIMEOUT_MS | 30000 | Per-page timeout |
-| REVISIT_HOURS | 24 | Revisit interval |
-| DB_PATH | data/pict.sqlite | SQLite file |
-| REDIS_URL | unset | Optional shared seen-state |
-| MCP_TRANSPORT | stdio | stdio or http |
-| HOST | 127.0.0.1 | HTTP bind host |
-| PORT | 8000 | HTTP port |
-| MCP_AUTH_TOKEN | unset | Optional bearer token; required for non-loopback HTTP bind |
-
-
-## Tests and evaluation
-
-Run offline unit tests:
-
-    pytest -q
-
-Tests cover parser fixtures, URL discovery/canonicalization, content-hash upserts, FTS search, seen-state, analytics totals and sampling scope, prep-pack aggregation and per-interview evidence, import isolation, MCP tool invocation, and exposed input-schema constraints. They do not crawl the live site.
-
-The fixed 11-question set is in eval/questions.yaml. After filling the local database, run:
-
-    python -m eval.run_eval
-
-The report compares plain-search and agent hit rates and includes source counts, average trace steps, and the number of questions that needed a crawl. Do not commit a hit-rate claim until the evaluation has run against a populated, reproducible database.
-
-## Migration and removed components
-
-This branch is a clean rebuild from main; the old application remains on legacy/full-version. Removed from the new runtime: Placed-27, personal-profile tools, multiple Redis stores, Upstash Search, the custom crawl frontier/lease system, the httpx-first fetch path, hand-managed browser/session code, page/query caches, the server-hosted local LLM, and the fixed crawl LangGraph pipeline. The old .mcp.json with local machine paths is not included.
-
-Before production use, verify visible article extraction, robots.txt failure behaviour, SQLite FTS5 availability, and the installed FastMCP transport/endpoint. Ask pict.live's owners for permission before public hosting, keep source links in responses, protect hosted endpoints, persist the database, and avoid collecting unnecessary candidate personal details.
-
-## Resume framing
-
-Only make claims you have actually measured. The active server provides seven FastMCP tools, including deterministic, source-linked interview evidence packs for client-side preparation.
+1. Ingestion and serving are separate workloads.
+2. Python owns browser-based crawling and parsing.
+3. Supabase Postgres is the shared source of truth.
+4. The Deno MCP runtime is read-only and stateless.
+5. Search and evidence construction are deterministic.
+6. Every interview claim should remain attributable to its source URL.
+7. Missing information is reported as missing, not fabricated.

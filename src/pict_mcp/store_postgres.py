@@ -92,6 +92,10 @@ class PostgresStore:
         ).fetchone()
         return dict(row) if row else None
 
+    def all_page_urls(self) -> list[str]:
+        rows = self.conn.execute("select url from public.pages order by url").fetchall()
+        return [row["url"] for row in rows]
+
     def put_page_state(self, state: Any) -> None:
         """Persist a PageState from the shared seen-state abstraction."""
         self.conn.execute(
@@ -271,7 +275,7 @@ class PostgresStore:
              where (%s = '' or i.search_vector @@ websearch_to_tsquery('english', %s))
                and (%s is null or i.company_slug = %s
                     or i.company_slug like %s || '%%'
-                    or similarity(i.company, %s) >= 0.30)
+                    or extensions.similarity(i.company, %s) >= 0.30)
                and (%s is null or i.role_family = lower(%s))
                and (%s is null or i.batch = %s)
              order by rank desc, i.interview_date desc nulls last, i.company
@@ -347,7 +351,7 @@ class PostgresStore:
             select count(*)::bigint as total
               from public.interviews
              where company_slug = %s or company_slug like %s
-                or similarity(company, %s) >= 0.30
+                or extensions.similarity(company, %s) >= 0.30
             """,
             (slugify(company), slugify(company) + "%", company),
         ).fetchone()
