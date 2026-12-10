@@ -27,25 +27,33 @@ async def run_crawl(max_pages: int, company: str | None = None) -> dict:
     if os.getenv("PICT_CRAWL_AUTHORIZED", "").casefold() != "true":
         raise RuntimeError("Crawling is disabled unless PICT_CRAWL_AUTHORIZED=true is set after written source-owner approval. Prefer an owner-provided export or API.")
     with create_store(settings.db_path, settings.database_url) as store:
-        async with _crawler() as crawler:
-            found = await (
-                discover_company(crawler, settings.pict_base_url, company)
-                if company else discover(crawler, settings.pict_base_url)
-            )
-            result = await crawl(
-                store, crawler, InterviewParser(), found.urls, max_pages=max_pages,
-                company=company, revisit_hours=settings.revisit_hours,
-                seen_store=make_seen_store(store, settings.redis_url),
-            )
-            result["expected_by_company"] = found.expected_by_company
-            result["discovered_by_company"] = {
-                name: len(urls) for name, urls in found.urls_by_company.items()
-            }
-            result["coverage"] = {
-                name: {"expected": expected, "found": len(found.urls_by_company.get(name, set()))}
-                for name, expected in found.expected_by_company.items()
-            }
+        run_id = store.start_crawl_run("manual") if hasattr(store, "start_crawl_run") else None
+        try:
+            async with _crawler() as crawler:
+                found = await (
+                    discover_company(crawler, settings.pict_base_url, company)
+                    if company else discover(crawler, settings.pict_base_url)
+                )
+                result = await crawl(
+                    store, crawler, InterviewParser(), found.urls, max_pages=max_pages,
+                    company=company, revisit_hours=settings.revisit_hours,
+                    seen_store=make_seen_store(store, settings.redis_url),
+                )
+                result["expected_by_company"] = found.expected_by_company
+                result["discovered_by_company"] = {
+                    name: len(urls) for name, urls in found.urls_by_company.items()
+                }
+                result["coverage"] = {
+                    name: {"expected": expected, "found": len(found.urls_by_company.get(name, set()))}
+                    for name, expected in found.expected_by_company.items()
+                }
+            if run_id is not None:
+                store.finish_crawl_run(run_id, result=result)
             return result
+        except Exception as exc:
+            if run_id is not None:
+                store.finish_crawl_run(run_id, error=str(exc))
+            raise
 
 
 def main():
@@ -61,7 +69,15 @@ def main():
     args = parser.parse_args()
     if args.command == "import-jsonl":
         with create_store(settings.db_path, settings.database_url) as store:
-            result = import_jsonl(store, args.path)
+            run_id = store.start_crawl_run("manual") if hasattr(store, "start_crawl_run") else None
+            try:
+                result = import_jsonl(store, args.path)
+                if run_id is not None:
+                    store.finish_crawl_run(run_id, result=result)
+            except Exception as exc:
+                if run_id is not None:
+                    store.finish_crawl_run(run_id, error=str(exc))
+                raise
     elif args.command == "stats":
         with create_store(settings.db_path, settings.database_url) as store:
             result = store.data_status()
