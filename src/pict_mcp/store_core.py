@@ -144,8 +144,15 @@ class StoreCore:
             priority = 0 if requested else 99
             if not requested and status == "discovered":
                 priority = 1
-            elif not requested and status in {"failed", "rejected"} and failures < 3:
-                priority = 2
+            elif not requested and status in {"failed", "rejected"}:
+                try:
+                    checked = datetime.fromisoformat(value("last_checked_at") or "")
+                    if checked.tzinfo is None:
+                        checked = checked.replace(tzinfo=timezone.utc)
+                    retry_hours = min(24 * 7, 2 ** min(int(failures), 7))
+                    priority = 2 if checked < now - timedelta(hours=retry_hours) else 99
+                except ValueError:
+                    priority = 2
             elif not requested and status == "parsed":
                 try:
                     checked = datetime.fromisoformat(value("last_checked_at") or "")
