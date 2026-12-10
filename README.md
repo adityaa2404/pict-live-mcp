@@ -142,7 +142,7 @@ The crawler discovers interview pages and persists each parsed experience as it 
 
 ### Scheduled ingestion
 
-The `.github/workflows/ingest-pict.yml` workflow supports manual runs and weekly discovery. Add a GitHub Actions repository secret named `DATABASE_URL` containing the Supabase Session Pooler connection string.
+The `.github/workflows/ingest-pict.yml` workflow supports manual runs and weekly discovery at 02:17 UTC (07:47 IST) on Mondays. Add a GitHub Actions repository secret named `DATABASE_URL` containing the Supabase Session Pooler connection string.
 
 New pages are discovered weekly. Previously parsed pages become eligible for refresh after 30 days, avoiding a full re-fetch of unchanged articles every week.
 
@@ -176,12 +176,12 @@ supabase start
 supabase db reset
 ```
 
-The migration enables RLS and grants the anonymous role **SELECT only** on the interview and page tables. The read RPCs execute as the caller and are read-only. The Python ingestion connection writes directly using the database credentials.
+The migration enables RLS and denies direct table access to `anon` and `authenticated`. Only bounded, read-only `SECURITY DEFINER` RPCs expose sanitized projections using a fixed `search_path`; client roles cannot query `pages`, `interviews` or `crawl_runs` directly. The Python ingestion connection writes directly using the database credentials.
 
 ### Run the Edge Function locally
 
 ```bash
-supabase functions serve --no-verify-jwt pict-live-mcp
+supabase functions serve pict-live-mcp
 ```
 
 Local MCP endpoint:
@@ -195,7 +195,7 @@ The function expects the Supabase project URL and anon/publishable key in its Ed
 ### Deploy
 
 ```bash
-supabase functions deploy --no-verify-jwt pict-live-mcp
+supabase functions deploy pict-live-mcp
 ```
 
 Deployed endpoint:
@@ -206,9 +206,9 @@ https://<project-ref>.supabase.co/functions/v1/pict-live-mcp
 
 The function uses the official MCP TypeScript SDK and a stateless Streamable HTTP transport. It creates a server and transport per request, avoiding in-memory sessions across Edge Function invocations.
 
-**Authentication is intentionally disabled for this public read-only MCP endpoint.** The function uses the Supabase anon/publishable key, not the service-role key. RLS and SQL grants restrict the runtime to reading the interview dataset. Do not put the database password or service-role key in the Edge Function configuration.
+**Authentication is required.** Clients must sign in through Supabase Auth and send the short-lived access token as `Authorization: Bearer <access_token>`. The Edge Function verifies it with Supabase Auth on each request and forwards the same JWT to Postgres RPCs. The anon/publishable key identifies the project; it is not a user credential. Never put the service-role key or database password in Edge Function configuration.
 
-## MCP tools
+## Authentication and operational controls\n\nCreate users in Supabase Auth or configure an approved sign-in provider. Clients must obtain a Supabase Auth session and present its access token. Set `MCP_ALLOWED_ORIGINS` to a comma-separated browser-origin allowlist. The function applies a process-local per-user throttle and request-size cap as defense in depth. Process-local limits are not distributed across Edge isolates; configure Supabase gateway-level rate limiting for production. Health checks are unauthenticated and disclose no data-store details.\n\n## MCP tools
 
 The Deno server ports the existing seven tools:
 
@@ -224,7 +224,7 @@ The Deno server ports the existing seven tools:
 
 PostgreSQL `websearch_to_tsquery` provides web-style boolean syntax and English stemming; `ts_rank_cd` ranks matches; `pg_trgm` supports fuzzy company-name matching. Search is bounded to 50 results and preparation to eight experiences. Company overview and comparison use up to the 50 most recent experiences.
 
-The Deno tools do not call an LLM or access the PICT website.
+The Deno tools do not call an LLM or access the PICT website. Public payloads omit free-text comments, which the ingestion parser no longer collects.
 
 ## Local Python FastMCP server
 
