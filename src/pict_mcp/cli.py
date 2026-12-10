@@ -3,6 +3,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
+import sys
 
 from .config import settings
 from .crawler import Crawler
@@ -11,6 +13,7 @@ from .ingest import crawl
 from .parser import InterviewParser
 from .store import create_store
 from .seen import make_seen_store
+from .ingest_export import import_jsonl
 
 
 def _crawler():
@@ -21,6 +24,8 @@ def _crawler():
 
 
 async def run_crawl(max_pages: int, company: str | None = None) -> dict:
+    if os.getenv("PICT_CRAWL_AUTHORIZED", "").casefold() != "true":
+        raise RuntimeError("Crawling is disabled unless PICT_CRAWL_AUTHORIZED=true is set after written source-owner approval. Prefer an owner-provided export or API.")
     with create_store(settings.db_path, settings.database_url) as store:
         async with _crawler() as crawler:
             found = await (
@@ -51,8 +56,13 @@ def main():
     by_company = commands.add_parser("crawl-company", help="Crawl one company's pages.")
     by_company.add_argument("company")
     commands.add_parser("stats", help="Show local crawl statistics.")
+    export = commands.add_parser("import-jsonl", help="Import an owner-provided JSONL export.")
+    export.add_argument("path", help="Path to one Interview JSON object per line.")
     args = parser.parse_args()
-    if args.command == "stats":
+    if args.command == "import-jsonl":
+        with create_store(settings.db_path, settings.database_url) as store:
+            result = import_jsonl(store, args.path)
+    elif args.command == "stats":
         with create_store(settings.db_path, settings.database_url) as store:
             result = store.data_status()
     elif args.command == "crawl":
@@ -60,6 +70,8 @@ def main():
     else:
         result = asyncio.run(run_crawl(settings.agent_crawl_max_pages, args.company))
     print(json.dumps(result, indent=2))
+    if result.get("failed", 0) or result.get("truncated", False):
+        sys.exit(2)
 
 
 if __name__ == "__main__":
