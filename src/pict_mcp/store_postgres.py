@@ -66,6 +66,39 @@ class PostgresStore:
     def close(self) -> None:
         self.conn.close()
 
+    def start_crawl_run(self, trigger: str = "manual") -> int:
+        safe_trigger = trigger if trigger in {"manual", "schedule", "other"} else "other"
+        row = self.conn.execute(
+            "insert into public.crawl_runs(trigger) values (%s) returning id",
+            (safe_trigger,),
+        ).fetchone()
+        return int(row["id"])
+
+    def finish_crawl_run(
+        self,
+        run_id: int,
+        result: dict[str, Any] | None = None,
+        error: str | None = None,
+    ) -> None:
+        summary = result or {}
+        status = "failed" if error or summary.get("failed") or summary.get("truncated") else "succeeded"
+        parsed = summary.get("parsed")
+        if parsed is None:
+            parsed = summary.get("created", 0) + summary.get("updated", 0) + summary.get("unchanged", 0)
+        self.conn.execute(
+            """update public.crawl_runs
+               set completed_at=%s, status=%s, discovered_count=%s, parsed_count=%s,
+                   rejected_count=%s, failed_count=%s, error_summary=%s
+               where id=%s""",
+            (
+                _now(), status,
+                int(summary.get("discovered", summary.get("processed", 0))),
+                int(parsed), int(summary.get("rejected", 0)), int(summary.get("failed", 0)),
+                (error or ("Run incomplete or rows failed validation" if status == "failed" else None)),
+                run_id,
+            ),
+        )
+
     def mark_discovered(self, url: str) -> None:
         self.conn.execute(
             """
@@ -254,8 +287,11 @@ class PostgresStore:
                 priority = 0
             elif status == "discovered":
                 priority = 1
-            elif status in {"failed", "rejected"} and failures < 3:
-                priority = 2
+            elif status in {"failed", "rejected"}:
+                checked_at = _as_datetime(value("last_checked_at"))
+                retry_hours = min(24 * 7, 2 ** min(int(failures), 7))
+                if checked_at is None or checked_at < now - timedelta(hours=retry_hours):
+                    priority = 2
             elif status == "parsed":
                 try:
                     checked_at = _as_datetime(value("last_checked_at"))
@@ -394,10 +430,14 @@ class PostgresStore:
             "select count(*)::bigint as n from public.interviews"
         ).fetchone()["n"]
         last = self.conn.execute(
-            "select max(last_checked_at) as latest from public.pages"
+            "select max(completed_at) as latest from public.crawl_runs where status = 'succeeded'"
         ).fetchone()["latest"]
+        run = self.conn.execute(
+            "select trigger, started_at, completed_at, status, discovered_count, parsed_count, rejected_count, failed_count from public.crawl_runs order by id desc limit 1"
+        ).fetchone()
         return {
             "experience_count": int(count),
             "pages_by_status": self.page_counts(),
             "last_crawl_at": last.isoformat() if last else None,
+            "last_run": dict(run) if run else None,
         }
