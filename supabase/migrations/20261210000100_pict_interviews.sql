@@ -5,6 +5,9 @@
 create schema if not exists extensions;
 create extension if not exists pg_trgm with schema extensions;
 
+grant usage on schema extensions to anon, authenticated;
+grant execute on function extensions.similarity(text, text) to anon, authenticated;
+
 create table if not exists public.pages (
     url text primary key,
     status text not null check (status in ('discovered', 'parsed', 'rejected', 'failed')),
