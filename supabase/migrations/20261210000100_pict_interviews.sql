@@ -210,25 +210,111 @@ as $$
     );
 $$;
 
+
+create table if not exists public.crawl_runs (
+  id bigserial primary key,
+  trigger text not null default 'manual' check (trigger in ('manual','schedule','other')),
+  started_at timestamptz not null default now(),
+  completed_at timestamptz,
+  status text not null default 'running' check (status in ('running','succeeded','failed')),
+  discovered_count integer not null default 0, parsed_count integer not null default 0,
+  rejected_count integer not null default 0, failed_count integer not null default 0,
+  error_summary text
+);
+
 alter table public.pages enable row level security;
 alter table public.interviews enable row level security;
+alter table public.crawl_runs enable row level security;
 
-drop policy if exists "Public read page status" on public.pages;
-drop policy if exists "Public read interview records" on public.interviews;
-create policy "Public read interview records"
-    on public.interviews for select to anon using (true);
+create or replace function public.public_interview_payload(p_data jsonb)
+returns jsonb language sql immutable set search_path = pg_catalog
+as $$ select coalesce(p_data, '{}'::jsonb) - 'comments' $$;
 
-revoke all on public.pages, public.interviews from anon, authenticated;
-grant select on public.interviews to anon, authenticated;
+create or replace function public.get_experience(p_id text default null, p_source_url text default null)
+returns jsonb language sql stable security definer set search_path = public, pg_temp
+as $$
+  select jsonb_build_object('id', i.id, 'source_url', i.source_url, 'company', i.company,
+    'role', i.role, 'batch', i.batch, 'branch', i.branch, 'interview_date', i.interview_date,
+    'data_json', public.public_interview_payload(i.data_json))
+  from public.interviews i
+  where (p_id is not null and i.id = p_id) or (p_source_url is not null and i.source_url = p_source_url)
+  limit 1;
+$$;
 
-revoke all on function public.search_interviews(text, text, text, text, integer) from public;
-revoke all on function public.list_interview_companies(integer) from public;
-revoke all on function public.count_company_interviews(text) from public;
-revoke all on function public.get_company_interviews(text, integer) from public;
-revoke all on function public.get_pict_data_status() from public;
+create or replace function public.search_interviews(
+  search_query text default '', filter_company text default null, filter_role_family text default null,
+  filter_batch text default null, match_limit integer default 10
+)
+returns table (id text, source_url text, company text, role text, batch text, branch text,
+  interview_date text, technologies jsonb, data_json jsonb, rank real)
+language sql stable security definer set search_path = public, extensions, pg_temp
+as $$
+  with input as (
+    select lower(trim(both '-' from regexp_replace(lower(coalesce(filter_company, '')), '[^a-z0-9]+', '-', 'g'))) as company_slug,
+      websearch_to_tsquery('english', coalesce(nullif(trim(search_query), ''), '')) as tsq
+  )
+  select i.id, i.source_url, i.company, i.role, i.batch, i.branch, i.interview_date,
+    coalesce(i.data_json -> 'technologies', '[]'::jsonb), public.public_interview_payload(i.data_json),
+    (case when nullif(trim(search_query), '') is null then 0::real else ts_rank_cd(i.search_vector, input.tsq) end
+      + case when coalesce(filter_company, '') = '' then 0::real else extensions.similarity(i.company, filter_company) * 0.25 end)::real
+  from public.interviews i cross join input
+  where (nullif(trim(search_query), '') is null or i.search_vector @@ input.tsq)
+    and (coalesce(filter_company, '') = '' or i.company_slug = input.company_slug
+      or i.company_slug like input.company_slug || '%' or i.company % filter_company)
+    and (coalesce(filter_role_family, '') = '' or i.role_family = lower(filter_role_family))
+    and (coalesce(filter_batch, '') = '' or i.batch = filter_batch)
+  order by 10 desc, i.interview_date desc nulls last, i.company
+  limit greatest(1, least(coalesce(match_limit, 10), 50));
+$$;
 
-grant execute on function public.search_interviews(text, text, text, text, integer) to anon, authenticated;
+create or replace function public.list_interview_companies(min_count integer default 1)
+returns table (company text, company_slug text, experience_count bigint)
+language sql stable security definer set search_path = public, pg_temp
+as $$
+  select i.company, i.company_slug, count(*)::bigint from public.interviews i
+  group by i.company, i.company_slug having count(*) >= greatest(1, coalesce(min_count, 1))
+  order by i.company collate "C" limit 500;
+$$;
+
+create or replace function public.count_company_interviews(p_company text)
+returns bigint language sql stable security definer set search_path = public, extensions, pg_temp
+as $$
+  with input as (select lower(trim(both '-' from regexp_replace(lower(coalesce(p_company, '')), '[^a-z0-9]+', '-', 'g'))) as slug)
+  select count(*)::bigint from public.interviews i cross join input
+  where i.company_slug = input.slug or i.company_slug like input.slug || '%' or i.company % p_company;
+$$;
+
+create or replace function public.get_company_interviews(p_company text, p_limit integer default 50, p_offset integer default 0)
+returns table (id text, source_url text, company text, role text, batch text, interview_date text, data_json jsonb)
+language sql stable security definer set search_path = public, extensions, pg_temp
+as $$
+  with input as (select lower(trim(both '-' from regexp_replace(lower(coalesce(p_company, '')), '[^a-z0-9]+', '-', 'g'))) as slug)
+  select i.id, i.source_url, i.company, i.role, i.batch, i.interview_date, public.public_interview_payload(i.data_json)
+  from public.interviews i cross join input
+  where i.company_slug = input.slug or i.company_slug like input.slug || '%' or i.company % p_company
+  order by case when i.company_slug = input.slug then 0 when i.company_slug like input.slug || '%' then 1 else 2 end,
+    i.interview_date desc nulls last, i.company
+  limit greatest(1, least(coalesce(p_limit, 50), 50)) offset greatest(0, least(coalesce(p_offset, 0), 10000));
+$$;
+
+create or replace function public.get_pict_data_status()
+returns jsonb language sql stable security definer set search_path = public, pg_temp
+as $$
+  select jsonb_build_object(
+    'experience_count', (select count(*) from public.interviews),
+    'pages_by_status', coalesce((select jsonb_object_agg(status, n) from
+      (select status, count(*)::integer as n from public.pages group by status) counts), '{}'::jsonb),
+    'last_crawl_at', (select max(completed_at) from public.crawl_runs where status = 'succeeded'),
+    'last_run', (select to_jsonb(r) - 'id' - 'error_summary' from public.crawl_runs r order by started_at desc limit 1)
+  );
+$$;
+
+revoke all on public.pages, public.interviews, public.crawl_runs from anon, authenticated;
+revoke all on all functions in schema public from public;
+grant execute on function public.get_experience(text,text) to anon, authenticated;
+grant execute on function public.search_interviews(text,text,text,text,integer) to anon, authenticated;
 grant execute on function public.list_interview_companies(integer) to anon, authenticated;
 grant execute on function public.count_company_interviews(text) to anon, authenticated;
-grant execute on function public.get_company_interviews(text, integer) to anon, authenticated;
+grant execute on function public.get_company_interviews(text,integer,integer) to anon, authenticated;
 grant execute on function public.get_pict_data_status() to anon, authenticated;
+revoke all on function public.public_interview_payload(jsonb) from public, anon, authenticated;
