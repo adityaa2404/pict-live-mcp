@@ -131,21 +131,14 @@ DATABASE_URL=postgresql://postgres.<project-ref>:<password>@<session-pooler-host
 
 Use the exact connection string from Supabase Dashboard → Connect → Session Pooler. URL-encode special characters in the password.
 
-Run a batch crawl:
+Use an owner-provided API, signed webhook, or export for production. Import an approved JSONL export (one Interview-shaped JSON object per line):
 
-```bash
-python -m pict_mcp.cli crawl --max 5000
-python -m pict_mcp.cli stats
-```
+    python -m pict_mcp.cli import-jsonl ./approved-export.jsonl
+    python -m pict_mcp.cli stats
 
-The crawler discovers interview pages and persists each parsed experience as it completes. The online MCP tools never start a crawl.
+The importer validates each row with the Interview model, removes comments, redacts email and Indian phone patterns, and upserts each record independently. Re-running the same export is safe. Malformed records are reported by line number without echoing their content, and the command exits non-zero if any rows fail.
 
-### Scheduled ingestion
-
-The `.github/workflows/ingest-pict.yml` workflow supports manual runs and weekly discovery at 02:17 UTC (07:47 IST) on Mondays. Add a GitHub Actions repository secret named `DATABASE_URL` containing the Supabase Session Pooler connection string.
-
-New pages are discovered weekly. Previously parsed pages become eligible for refresh after 30 days, avoiding a full re-fetch of unchanged articles every week.
-
+The online MCP tools never start ingestion. The existing browser crawler is disabled by default and requires explicit source-owner authorization.
 ## Supabase setup
 
 ### Prerequisites
