@@ -2,8 +2,9 @@
 
 A source-grounded interview intelligence service for PICT Live. The repository separates **Python batch ingestion** from the **remotely hosted MCP runtime**.
 
-- Python + Crawl4AI discovers, fetches and parses PICT Live interview experiences.
-- Supabase PostgreSQL stores the normalized interview records, page state and full-text search index.
+- Python validates owner-provided exports today; a documented API or signed webhook can become the incremental source when available.
+- Supabase PostgreSQL stores normalized interview records, content hashes, ingestion run metadata and the full-text search index.
+- Crawl4AI remains an optional, disabled-by-default adapter and must not be enabled without written source-owner permission.
 - A Deno Edge Function exposes seven MCP tools over Streamable HTTP.
 - MCP clients perform the final natural-language synthesis from returned evidence.
 
@@ -12,32 +13,34 @@ The online MCP path never crawls PICT Live. A user search reads Supabase only.
 ## Architecture
 
 ```text
-                 BATCH INGESTION (Python)
- PICT Live -> discovery -> Crawl4AI -> parser -> ingest
-                                                   |
-                                                   v
-                                      Supabase PostgreSQL
-                                   pages + interviews + FTS
-                                                   ^
-                                                   |
-                   ONLINE MCP (Deno)               |
- VS Code / ChatGPT -> Supabase Edge Function ------+
-                      Streamable HTTP
-                             |
-                       seven MCP tools
-                             |
-                    structured source evidence
-                             |
-                         client LLM
+               APPROVED DATA SOURCE
+       Owner export / documented API / signed webhook
+                           |
+                           v
+                 Python ingestion layer
+       JSONL importer -> Pydantic validation -> redaction
+                           |
+                           v
+                    Supabase Postgres
+          interviews + pages + crawl_runs + FTS
+                           ^
+                           |
+             read-only bounded database RPCs
+                           ^
+                           |
+              Deno Streamable HTTP MCP
+                           ^
+                           |
+                   MCP clients / agents
 ```
 
 One full ingestion **run** is a batch job, not one HTTP request. The job makes the requests needed to discover and fetch all eligible pages. After the data is stored, MCP calls do not access PICT Live.
 
 ## Current supported dataset
 
-The active Python parser and the seven MCP tools currently cover PICT Live interview experiences under `/single/<slug>`, discovered through the sitemap and company directory.
+The current `Interview` schema represents PICT Live interview experiences in the `/single/<slug>` shape. The production ingestion path accepts an owner-provided JSONL export. The browser parser/crawler remains gated and must not be used against PICT Live without explicit written permission.
 
-Placement-year tables, feed-specific records and standalone company-page metadata are not yet separate parsed datasets. They should be added as distinct domain models and tables rather than mixed into the interview record.
+Placement-year tables, feed-specific records and standalone company-page metadata are not yet separate datasets. Add them as distinct domain models, tables and validators rather than mixing them into interview records.
 
 Candidate profile fields such as email and CGPA are intentionally not extracted.
 
@@ -93,7 +96,7 @@ The Python crawler supports two storage modes:
 | SQLite | `DATABASE_URL` unset | Local development and tests |
 | Supabase Postgres | `DATABASE_URL` set | Shared ingestion database |
 
-The `PostgresStore` adapter implements the ingestion-facing operations required by the crawler. The crawler, discovery and parser remain Python modules and do not need to know which storage backend is active.
+The `PostgresStore` adapter implements idempotent interview upserts, content-hash tracking, page state and ingestion-run audit metrics. PostgreSQL is the production source of truth; SQLite remains useful for local development. Failed and rejected crawl records use exponential retry backoff capped at seven days.
 
 The database connection string is used only by the Python ingestion worker and the optional local Python FastMCP server. Use the Supabase **Session Pooler** connection string for IPv4-only runners such as GitHub Actions. Keep the database password in a local `.env` file or GitHub Actions secret; never commit it.
 
@@ -138,7 +141,13 @@ Use an owner-provided API, signed webhook, or export for production. Import an a
 
 The importer validates each row with the Interview model, removes comments, redacts email and Indian phone patterns, and upserts each record independently. Re-running the same export is safe. Malformed records are reported by line number without echoing their content, and the command exits non-zero if any rows fail.
 
-The online MCP tools never start ingestion. The existing browser crawler is disabled by default and requires explicit source-owner authorization.
+The online MCP tools never start ingestion. Each imported record is committed independently, so interrupted JSONL imports can be safely rerun. A row-level failure is recorded in the command result and causes a non-zero process exit.
+### Source authorization
+
+PICT Live's published [Terms of Service](https://www.pict.live/terms) prohibit automated scraping. The crawler workflow therefore has no scheduled trigger and is blocked unless the repository variable `PICT_LIVE_CRAWL_AUTHORIZED=true` is set after written approval from the source owner. The Python CLI independently requires `PICT_CRAWL_AUTHORIZED=true`. Do not enable this gate merely because the site is publicly accessible.
+
+The preferred production source is an official API, signed publish/update webhook, or periodic export generated by the source owner. If written approval later permits crawling, keep it same-host, robots-aware, low-concurrency, identified with a descriptive user agent, and governed by an agreed revisit interval.
+
 ## Supabase setup
 
 ### Prerequisites
@@ -201,7 +210,11 @@ The function uses the official MCP TypeScript SDK and a stateless Streamable HTT
 
 **Authentication is required.** Clients must sign in through Supabase Auth and send the short-lived access token as `Authorization: Bearer <access_token>`. The Edge Function verifies it with Supabase Auth on each request and forwards the same JWT to Postgres RPCs. The anon/publishable key identifies the project; it is not a user credential. Never put the service-role key or database password in Edge Function configuration.
 
-## Authentication and operational controls\n\nCreate users in Supabase Auth or configure an approved sign-in provider. Clients must obtain a Supabase Auth session and present its access token. Set `MCP_ALLOWED_ORIGINS` to a comma-separated browser-origin allowlist. The function applies a process-local per-user throttle and request-size cap as defense in depth. Process-local limits are not distributed across Edge isolates; configure Supabase gateway-level rate limiting for production. Health checks are unauthenticated and disclose no data-store details.\n\n## MCP tools
+## Authentication and operational controls
+
+Create users in Supabase Auth or configure an approved sign-in provider. Clients must obtain a Supabase Auth session and present its access token. Set `MCP_ALLOWED_ORIGINS` to a comma-separated browser-origin allowlist. The function applies a process-local per-user throttle and request-size cap as defense in depth. Process-local limits are not distributed across Edge isolates; configure gateway-level rate limiting for production. Health checks are unauthenticated and disclose no database details.
+
+## MCP tools
 
 The Deno server ports the existing seven tools:
 
