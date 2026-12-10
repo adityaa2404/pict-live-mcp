@@ -39,7 +39,7 @@ mcp = _build_server()
 
 
 def _store():
-    return create_store(settings.db_path, settings.database_url)
+    return create_store(settings.db_path, getattr(settings, "database_url", None))
 
 
 def _required_text(value: str, field_name: str) -> str:
