@@ -5,6 +5,22 @@
 create schema if not exists extensions;
 create extension if not exists pg_trgm with schema extensions;
 
+do $
+declare
+    installed_schema text;
+begin
+    select n.nspname
+      into installed_schema
+      from pg_extension e
+      join pg_namespace n on n.oid = e.extnamespace
+     where e.extname = 'pg_trgm';
+
+    if installed_schema is distinct from 'extensions' then
+        execute 'alter extension pg_trgm set schema extensions';
+    end if;
+end;
+$;
+
 grant usage on schema extensions to anon, authenticated;
 grant execute on function extensions.similarity(text, text) to anon, authenticated;
 
