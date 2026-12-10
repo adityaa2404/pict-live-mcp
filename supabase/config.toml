@@ -1,5 +1,4 @@
 project_id = "pict-live-mcp"
 
 [functions.pict-live-mcp]
-# This is an intentionally public, read-only MCP endpoint.
-verify_jwt = false
+verify_jwt = true
