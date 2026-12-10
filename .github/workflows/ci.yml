@@ -50,8 +50,7 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: |
-          psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres
-            -f tests/postgres_smoke.sql
+          psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres -f tests/postgres_smoke.sql
       - name: Run Python unit and Postgres integration tests
         env:
           TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
