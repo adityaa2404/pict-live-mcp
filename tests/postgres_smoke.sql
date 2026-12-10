@@ -98,6 +98,6 @@ begin
         raise exception 'public projection leaked comments';
     end if;
 end;
-$;
+$$;
 
 rollback;
