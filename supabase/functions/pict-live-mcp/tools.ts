@@ -112,7 +112,7 @@ async function companyRecords(
 ): Promise<{ total: number; records: Experience[] }> {
   const [countResult, recordsResult] = await Promise.all([
     db.rpc('count_company_interviews', { p_company: company }),
-    db.rpc('get_company_interviews', { p_company: company, p_limit: 50 }),
+    db.rpc('get_company_interviews', { p_company: company, p_limit: 50, p_offset: 0 }),
   ]);
   if (countResult.error) throw new Error('Company count failed: ' + countResult.error.message);
   if (recordsResult.error) throw new Error('Company records failed: ' + recordsResult.error.message);
@@ -447,19 +447,22 @@ export function registerPictTools(server: McpServer, db: SupabaseClient): void {
     },
     async ({ id, url, include }) => {
       if (Boolean(id) === Boolean(url)) throw new Error('Provide exactly one of id or url.');
-      let query = db.from('interviews').select('id, company, source_url, data_json');
-      query = id ? query.eq('id', id) : query.eq('source_url', canonicalizeUrl(url));
-      const { data, error } = await query.maybeSingle();
-      if (error) throw new Error('Experience lookup failed: ' + error.message);
-      if (!data) return toolResult({ found: false, message: 'No stored experience matched that id or URL.' });
+      let sourceUrl: string | null = null;
+      if (url) {
+        let parsed: URL;
+        try { parsed = new URL(url); } catch { throw new Error('Provide a valid PICT Live experience URL.'); }
+        if (parsed.protocol !== 'https:' || !['www.pict.live', 'pict.live'].includes(parsed.hostname.toLowerCase()) || !parsed.pathname.startsWith('/single/')) {
+          throw new Error('URL must be an HTTPS PICT Live /single/ experience URL.');
+        }
+        parsed.search = ''; parsed.hash = ''; parsed.pathname = parsed.pathname.replace(/\\/+$/, '');
+        sourceUrl = parsed.toString().replace(/\\/$/, '');
+      }
+      const { data, error } = await db.rpc('get_experience', { p_id: id || null, p_source_url: sourceUrl });
+      if (error) throw new Error('Experience lookup failed. Verify the ID or canonical PICT Live URL and retry.');
+      if (!data) return toolResult({ found: false, message: 'No stored experience matched that identifier. Use search_experiences to discover valid IDs.' });
       const record = data.data_json as Experience;
       if (include) {
-        const selected: JsonObject = {
-          found: true,
-          id: data.id,
-          company: data.company,
-          source_url: data.source_url,
-        };
+        const selected: JsonObject = { found: true, id: data.id, company: data.company, source_url: data.source_url };
         for (const section of include) selected[section] = record[section];
         return toolResult(selected);
       }
