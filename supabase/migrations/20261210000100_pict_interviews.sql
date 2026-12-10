@@ -125,7 +125,7 @@ as $$
         )
         and (coalesce(filter_role_family, '') = '' or i.role_family = lower(filter_role_family))
         and (coalesce(filter_batch, '') = '' or i.batch = filter_batch)
-    order by rank desc, i.interview_date desc nulls last, i.company
+    order by 10 desc, i.interview_date desc nulls last, i.company
     limit greatest(1, least(coalesce(match_limit, 10), 50));
 $$;
 
@@ -283,6 +283,8 @@ as $$
   select count(*)::bigint from public.interviews i cross join input
   where i.company_slug = input.slug or i.company_slug like input.slug || '%' or i.company % p_company;
 $$;
+
+drop function if exists public.get_company_interviews(text, integer);
 
 create or replace function public.get_company_interviews(p_company text, p_limit integer default 50, p_offset integer default 0)
 returns table (id text, source_url text, company text, role text, batch text, interview_date text, data_json jsonb)
