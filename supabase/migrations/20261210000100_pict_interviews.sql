@@ -19,7 +19,7 @@ begin
         execute 'alter extension pg_trgm set schema extensions';
     end if;
 end;
-$;
+$$;
 
 grant usage on schema extensions to anon, authenticated;
 grant execute on function extensions.similarity(text, text) to anon, authenticated;
