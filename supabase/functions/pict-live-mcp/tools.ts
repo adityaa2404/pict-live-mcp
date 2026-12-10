@@ -42,13 +42,13 @@ function slugify(value: string): string {
 }
 
 function canonicalizeUrl(value: string): string {
-  const parsed = new URL(value);
+  const parsed = new URL(value.trim());
   parsed.protocol = parsed.protocol.toLowerCase();
   parsed.hostname = parsed.hostname.toLowerCase();
   parsed.search = '';
   parsed.hash = '';
-    parsed.pathname = parsed.pathname.replace(/\/+$/, '');
-    return parsed.toString().replace(/\/$/, '');
+  parsed.pathname = parsed.pathname.replace(/\/+$/, '');
+  return parsed.toString().replace(/\/$/, '');
 }
 
 function normalizeRoleFamily(value?: string): string | null {
