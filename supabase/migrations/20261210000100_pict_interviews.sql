@@ -102,7 +102,7 @@ as $$
             coalesce(filter_company, '') = ''
             or i.company_slug = input.company_slug
             or i.company_slug like input.company_slug || '%'
-            or extensions.similarity(i.company, filter_company) >= 0.30
+            or i.company % filter_company
         )
         and (coalesce(filter_role_family, '') = '' or i.role_family = lower(filter_role_family))
         and (coalesce(filter_batch, '') = '' or i.batch = filter_batch)
@@ -139,7 +139,7 @@ as $$
     cross join input
     where i.company_slug = input.slug
        or i.company_slug like input.slug || '%'
-       or extensions.similarity(i.company, p_company) >= 0.30;
+       or i.company % p_company;
 $$;
 
 create or replace function public.get_company_interviews(p_company text, p_limit integer default 50)
@@ -178,9 +178,9 @@ create or replace function public.get_pict_data_status()
 returns jsonb
 language sql
 stable
-security invoker
-set search_path = public
-as $$
+security definer
+set search_path = public, pg_temp
+as $
     select jsonb_build_object(
         'experience_count', (select count(*) from public.interviews),
         'pages_by_status', coalesce((
@@ -195,15 +195,12 @@ alter table public.pages enable row level security;
 alter table public.interviews enable row level security;
 
 drop policy if exists "Public read page status" on public.pages;
-create policy "Public read page status"
-    on public.pages for select to anon using (true);
-
 drop policy if exists "Public read interview records" on public.interviews;
 create policy "Public read interview records"
     on public.interviews for select to anon using (true);
 
 revoke all on public.pages, public.interviews from anon, authenticated;
-grant select on public.pages, public.interviews to anon, authenticated;
+grant select on public.interviews to anon, authenticated;
 
 revoke all on function public.search_interviews(text, text, text, text, integer) from public;
 revoke all on function public.list_interview_companies(integer) from public;
