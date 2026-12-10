@@ -165,7 +165,7 @@ as $$
     cross join input
     where i.company_slug = input.slug
        or i.company_slug like input.slug || '%'
-       or extensions.similarity(i.company, p_company) >= 0.30
+       or i.company % p_company
     order by
         case when i.company_slug = input.slug then 0
              when i.company_slug like input.slug || '%' then 1 else 2 end,
