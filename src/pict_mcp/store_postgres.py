@@ -290,7 +290,7 @@ class PostgresStore:
              where (%s = '' or i.search_vector @@ websearch_to_tsquery('english', %s))
                and (%s is null or i.company_slug = %s
                     or i.company_slug like %s || '%%'
-                    or i.company %% %s)
+                    or i.company OPERATOR(extensions.%%) %s)
                and (%s is null or i.role_family = lower(%s))
                and (%s is null or i.batch = %s)
              order by rank desc, i.interview_date desc nulls last, i.company
@@ -352,7 +352,7 @@ class PostgresStore:
               from public.interviews
              where company_slug = %s
                 or company_slug like %s
-                or company %% %s
+                or company OPERATOR(extensions.%%) %s
              order by
                 case when company_slug = %s then 0
                      when company_slug like %s then 1 else 2 end,
@@ -370,7 +370,7 @@ class PostgresStore:
               from public.interviews
              where company_slug = %s
                 or company_slug like %s
-                or extensions.similarity(company, %s) >= 0.30
+                or company OPERATOR(extensions.%%) %s
             """,
             (slugify(company), slugify(company) + "%", company),
         ).fetchone()
