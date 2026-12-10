@@ -5,7 +5,7 @@
 create schema if not exists extensions;
 create extension if not exists pg_trgm with schema extensions;
 
-do $
+do $$
 declare
     installed_schema text;
 begin
