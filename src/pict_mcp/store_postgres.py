@@ -290,7 +290,7 @@ class PostgresStore:
              where (%s = '' or i.search_vector @@ websearch_to_tsquery('english', %s))
                and (%s is null or i.company_slug = %s
                     or i.company_slug like %s || '%%'
-                    or extensions.similarity(i.company, %s) >= 0.30)
+                    or i.company %% %s)
                and (%s is null or i.role_family = lower(%s))
                and (%s is null or i.batch = %s)
              order by rank desc, i.interview_date desc nulls last, i.company
