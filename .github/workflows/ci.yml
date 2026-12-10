@@ -36,19 +36,19 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: |
-          psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres \\
+          psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres
             -c "create role anon nologin; create role authenticated nologin;"
       - name: Apply Supabase migration
         env:
           PGPASSWORD: postgres
         run: |
-          psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres \\
+          psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres
             -f supabase/migrations/20261210000100_pict_interviews.sql
       - name: Verify anonymous read-only RPC access
         env:
           PGPASSWORD: postgres
         run: |
-          psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres \\
+          psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres
             -f tests/postgres_smoke.sql
       - name: Run Python unit and Postgres integration tests
         env:
