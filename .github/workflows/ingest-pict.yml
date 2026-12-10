@@ -2,9 +2,6 @@ name: Ingest PICT Live
 
 on:
   workflow_dispatch:
-  schedule:
-    # Weekly discovery; parsed pages are refreshed after 30 days.
-    - cron: "17 2 * * 1"
 
 permissions:
   contents: read
@@ -14,7 +11,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  authorization:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require source-owner approval
+        env:
+          APPROVED: ${{ vars.PICT_LIVE_CRAWL_AUTHORIZED }}
+        run: |
+          if [ "$APPROVED" != "true" ]; then
+            echo "::error::Crawler is disabled. Obtain written source-owner approval and set repository variable PICT_LIVE_CRAWL_AUTHORIZED=true, or use the owner-provided JSONL export."
+            exit 1
+          fi
+
   ingest:
+    needs: authorization
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -33,12 +43,13 @@ jobs:
       - name: Run incremental PICT ingestion
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          PICT_CRAWL_AUTHORIZED: ${{ vars.PICT_LIVE_CRAWL_AUTHORIZED }}
           CRAWL_CONCURRENCY: "1"
           CRAWL_MIN_DELAY_SECONDS: "1.0"
           REVISIT_HOURS: "720"
         run: |
           if [ -z "$DATABASE_URL" ]; then
-            echo "Missing GitHub Actions secret DATABASE_URL"
+            echo "::error::Missing GitHub Actions secret DATABASE_URL"
             exit 1
           fi
           python -m pict_mcp.cli crawl --max 5000
