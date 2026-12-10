@@ -8,7 +8,7 @@ from pydantic import Field
 from .analytics import company_overview as build_overview, compare_companies as build_comparison
 from .config import settings
 from .prep import build_prep_pack
-from .store import Store
+from .store import create_store
 
 
 def _build_server() -> FastMCP:
@@ -18,7 +18,7 @@ def _build_server() -> FastMCP:
             "Search stored PICT interview experiences. Use search_experiences for targeted discovery, "
             "then get_experience for full details. Use prepare_for_company for a source-grounded evidence pack. "
             "Use company_overview and compare_companies for aggregate comparisons. "
-            "All tools read local SQLite data; none of the tools crawl or call an LLM. "
+            "All tools read the configured local store; none of the tools crawl or call an LLM. "
             "Missing values are null, never guessed."
         ),
     }
@@ -38,8 +38,8 @@ def _build_server() -> FastMCP:
 mcp = _build_server()
 
 
-def _store() -> Store:
-    return Store(settings.db_path)
+def _store():
+    return create_store(settings.db_path, settings.database_url)
 
 
 def _required_text(value: str, field_name: str) -> str:
@@ -57,7 +57,7 @@ def search_experiences(
     batch: Annotated[str | None, Field(description="Optional batch or graduation-year filter, for example 2027.")] = None,
     limit: Annotated[int, Field(ge=1, le=50, description="Maximum compact experience cards to return (1–50).")] = 10,
 ) -> dict:
-    """Search local PICT interview records by keywords and optional filters.
+    """Search stored PICT interview records by keywords and optional filters.
 
     Returns compact cards and source URLs. Use get_experience with a returned id to
     retrieve full rounds, questions, tips, and comments.
@@ -129,7 +129,7 @@ def compare_companies(
     company_a: Annotated[str, Field(min_length=1, description="First company name.")],
     company_b: Annotated[str, Field(min_length=1, description="Second company name.")],
 ) -> dict:
-    """Compare two companies using local records.
+    """Compare two companies using stored records.
 
     Technology comparisons use the top technologies from each company's most recent
     sample of up to 50 records; each overview reports its own sampling scope.
@@ -142,7 +142,7 @@ def compare_companies(
 
 @mcp.tool()
 def data_status() -> dict:
-    """Report local experience count, crawl page counts by status, and last checked timestamp."""
+    """Report experience count, crawl page counts by status, and last checked timestamp."""
     with _store() as store:
         return store.data_status()
 
@@ -154,10 +154,10 @@ def prepare_for_company(
     focus: Annotated[str | None, Field(description="Optional preparation focus, such as DSA, backend, or system design.")] = None,
     max_experiences: Annotated[int, Field(ge=1, le=8, description="Maximum distinct interview records to include (1–8).")] = 5,
 ) -> dict:
-    """Returns evidence for the client model to summarize. Never invents data.
+    """Return deterministic evidence for the client model to summarize. Never invents data.
 
-    Searches local SQLite records only. Returns aggregated evidence plus per-interview
-    context that keeps rounds and questions associated with their source experience.
+    Searches the configured SQLite or Postgres store only. Returns aggregated evidence
+    plus per-interview context that keeps rounds and questions associated with their source.
     """
     with _store() as store:
         return build_prep_pack(store, _required_text(company, "company"), role, focus, max_experiences)

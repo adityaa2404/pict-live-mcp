@@ -72,6 +72,7 @@ supabase/
 
 tests/
 .github/workflows/ci.yml
+.github/workflows/ingest-pict.yml
 .env.example
 pyproject.toml
 requirements.txt
@@ -79,19 +80,9 @@ requirements.txt
 
 ## Data model
 
-The Supabase migration creates:
+The Supabase migration creates `pages` and `interviews` tables. Page state records canonical URL, crawl status, content hash, failure count, last error and crawl timestamps. Interview records store the source URL, company, role, batch, branch, interview date, publication date and the complete structured interview JSON.
 
-### `pages`
-
-Tracks each discovered URL, crawl status, content hash, failure count, last error and crawl timestamps.
-
-### `interviews`
-
-Stores the stable experience ID, source URL, company, company slug, role, role family, employment type, batch, branch, interview date, publication date and the complete structured interview JSON.
-
-A generated `tsvector` column indexes company, role and the complete extracted JSON record. GIN indexes support full-text lookup; `pg_trgm` supports fuzzy company-name matching.
-
-The migration also creates bounded read-only RPCs for interview search, company listing, company records, company counts and data status.
+A generated `tsvector` column indexes company, role and the extracted JSON record. GIN indexes support full-text lookup; `pg_trgm` supports fuzzy company-name matching. Read-only RPCs provide search, company listing, company records, company counts and data status.
 
 ## Storage backends
 
@@ -102,13 +93,11 @@ The Python crawler supports two storage modes:
 | SQLite | `DATABASE_URL` unset | Local development and tests |
 | Supabase Postgres | `DATABASE_URL` set | Shared ingestion database |
 
-The `PostgresStore` adapter implements the same ingestion-facing operations as the SQLite store. The crawler, discovery and parser remain Python modules and do not need to know which storage backend is active.
+The `PostgresStore` adapter implements the ingestion-facing operations required by the crawler. The crawler, discovery and parser remain Python modules and do not need to know which storage backend is active.
 
-The database connection string is used only by the Python ingestion worker. Use the Supabase **Session Pooler** connection string for IPv4-only runners such as GitHub Actions. Keep the database password in a local `.env` file or GitHub Actions secret; never commit it.
+The database connection string is used only by the Python ingestion worker and the optional local Python FastMCP server. Use the Supabase **Session Pooler** connection string for IPv4-only runners such as GitHub Actions. Keep the database password in a local `.env` file or GitHub Actions secret; never commit it.
 
 ### Install Python dependencies
-
-Core ingestion and local FastMCP development:
 
 ```bash
 pip install -r requirements.txt
@@ -116,7 +105,7 @@ pip install -e ".[dev]"
 crawl4ai-setup
 ```
 
-Postgres ingestion:
+For Postgres ingestion, install:
 
 ```bash
 pip install -e ".[postgres]"
@@ -130,7 +119,7 @@ pip install -e ".[agent]"
 
 LangGraph and LangChain are not required by the active Deno MCP runtime or the core crawler installation.
 
-## Configure Python ingestion
+## Configure and run Python ingestion
 
 Copy `.env.example` to `.env`. For local SQLite, leave `DATABASE_URL` unset.
 
@@ -149,7 +138,13 @@ python -m pict_mcp.cli crawl --max 5000
 python -m pict_mcp.cli stats
 ```
 
-The crawler discovers interview pages and persists each parsed experience as it completes. A later run can revisit new or stale URLs. The MCP tools never start a crawl.
+The crawler discovers interview pages and persists each parsed experience as it completes. The online MCP tools never start a crawl.
+
+### Scheduled ingestion
+
+The `.github/workflows/ingest-pict.yml` workflow supports manual runs and a weekly refresh. Add a GitHub Actions repository secret named `DATABASE_URL` containing the Supabase Session Pooler connection string.
+
+The scheduled job uses a seven-day revisit interval to avoid re-fetching every unchanged article every week. Discovery still checks the sitemap, company directory and company pages so it can find newly added interviews.
 
 ## Supabase setup
 
@@ -161,8 +156,6 @@ The crawler discovers interview pages and persists each parsed experience as it 
 - Docker or a compatible runtime for local Supabase development.
 - Node.js 20+ for the Supabase CLI.
 
-### Apply the schema
-
 Authenticate and link the repository:
 
 ```bash
@@ -170,7 +163,7 @@ supabase login
 supabase link --project-ref <your-project-ref>
 ```
 
-Apply the migration:
+Apply the schema:
 
 ```bash
 supabase db push
@@ -191,7 +184,7 @@ The migration enables RLS and grants the anonymous role **SELECT only** on the i
 supabase functions serve --no-verify-jwt pict-live-mcp
 ```
 
-The MCP endpoint is:
+Local MCP endpoint:
 
 ```text
 http://localhost:54321/functions/v1/pict-live-mcp
@@ -205,15 +198,15 @@ The function expects the Supabase project URL and anon/publishable key in its Ed
 supabase functions deploy --no-verify-jwt pict-live-mcp
 ```
 
-The deployed endpoint is:
+Deployed endpoint:
 
 ```text
 https://<project-ref>.supabase.co/functions/v1/pict-live-mcp
 ```
 
-The function uses the official MCP TypeScript SDK and a stateless Streamable HTTP transport. It creates a server/transport per request, which avoids relying on in-memory sessions across Edge Function invocations.
+The function uses the official MCP TypeScript SDK and a stateless Streamable HTTP transport. It creates a server and transport per request, avoiding in-memory sessions across Edge Function invocations.
 
-**Authentication is intentionally disabled for this public read-only MCP endpoint.** The function uses the Supabase anon/publishable key, not the service-role key. RLS and SQL grants restrict the runtime to reading the interview dataset. Do not put the database password or service-role key in the Edge Function's client-facing configuration.
+**Authentication is intentionally disabled for this public read-only MCP endpoint.** The function uses the Supabase anon/publishable key, not the service-role key. RLS and SQL grants restrict the runtime to reading the interview dataset. Do not put the database password or service-role key in the Edge Function configuration.
 
 ## MCP tools
 
@@ -229,26 +222,19 @@ The Deno server ports the existing seven tools:
 | `data_status` | Report stored record count, page statuses and last crawl time |
 | `prepare_for_company` | Build a deterministic, source-linked evidence pack |
 
-### Search behavior
+PostgreSQL `websearch_to_tsquery` provides web-style boolean syntax and English stemming; `ts_rank_cd` ranks matches; `pg_trgm` supports fuzzy company-name matching. Search is bounded to 50 results and preparation to eight experiences. Company overview and comparison use up to the 50 most recent experiences.
 
-- PostgreSQL `websearch_to_tsquery` supports natural web-style boolean syntax and English stemming.
-- `ts_rank_cd` ranks full-text matches.
-- `pg_trgm` provides fuzzy company-name matching.
-- Search limits are bounded to 50 records.
-- Preparation is limited to eight distinct experiences.
-- Company overview and comparison inspect up to the 50 most recent records and report that scope.
-
-The Deno tools preserve interview/source relationships in the preparation evidence. They do not call an LLM or access the PICT website.
+The Deno tools do not call an LLM or access the PICT website.
 
 ## Local Python FastMCP server
 
-The existing Python FastMCP server remains available for local development and SQLite-based testing:
+The existing Python FastMCP server remains available for local development. It uses SQLite by default, or the same Supabase Postgres backend when `DATABASE_URL` is configured:
 
 ```bash
 python -m pict_mcp.server
 ```
 
-It is not the deployed Supabase endpoint. The Deno Edge Function is the remote production entry point.
+It is not the deployed Supabase endpoint. The Deno Edge Function is the remote entry point.
 
 ## Tests and validation
 
@@ -264,7 +250,7 @@ The current tests are offline. A green CI run does not prove that a remote Supab
 
 ## Next scope extension
 
-The next dataset extension should model PICT placement-year statistics separately (for example, academic year, company, branch-wise offers and package data). That requires a placement-page parser, database migration and dedicated MCP search/analytics tools. Do not store placement statistics as fake interview experiences.
+The active parser currently handles interview experiences. Placement-year statistics should be modeled as separate data (for example, academic year, company, branch-wise offers and package data), with their own parser, database migration and MCP tools. Do not store placement statistics as fake interview experiences.
 
 ## Design principles
 

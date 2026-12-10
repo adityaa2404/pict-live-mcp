@@ -3,7 +3,7 @@ name: Ingest PICT Live
 on:
   workflow_dispatch:
   schedule:
-    # Weekly refresh. The first full population can be started manually.
+    # Weekly refresh; first population can be started manually.
     - cron: "0 2 * * 1"
 
 permissions:
@@ -39,6 +39,7 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           CRAWL_CONCURRENCY: "1"
           CRAWL_MIN_DELAY_SECONDS: "1.0"
+          REVISIT_HOURS: "168"
         run: |
           if [ -z "$DATABASE_URL" ]; then
             echo "Missing GitHub Actions secret DATABASE_URL"
