@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   schedule:
     # Weekly discovery; parsed pages are refreshed after 30 days.
-    - cron: "0 2 * * 1"
+    - cron: "17 2 * * 1"
 
 permissions:
   contents: read
