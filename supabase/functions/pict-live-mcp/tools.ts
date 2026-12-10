@@ -47,8 +47,8 @@ function canonicalizeUrl(value: string): string {
   parsed.hostname = parsed.hostname.toLowerCase();
   parsed.search = '';
   parsed.hash = '';
-  parsed.pathname = parsed.pathname.replace(/\\/+$/, '');
-  return parsed.toString().replace(/\\/$/, '');
+    parsed.pathname = parsed.pathname.replace(/\/+$/, '');
+    return parsed.toString().replace(/\/$/, '');
 }
 
 function normalizeRoleFamily(value?: string): string | null {
