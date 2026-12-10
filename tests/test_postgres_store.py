@@ -75,7 +75,7 @@ def test_postgres_store_ingestion_search_and_seen_state():
             page = seen.get(source_url)
             assert page is not None and page.status == "parsed"
             seen.put(page)
-            assert seen.get(source_url).content_hash == created["content_hash"]
+            assert seen.get(source_url).content_hash == updated["content_hash"]
         finally:
             with store.conn.transaction():
                 store.conn.execute(
