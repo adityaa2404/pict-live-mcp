@@ -6,14 +6,36 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .models import Interview
-from .store_utils import canonicalize_url, classify_role, employment_type, slugify, utc_now
+from .store_utils import canonicalize_url, classify_role, employment_type, slugify
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _as_datetime(value: datetime | str | None) -> datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _serialize_page(row: dict[str, Any]) -> dict[str, Any]:
+    for field in ("first_seen_at", "last_checked_at", "last_changed_at"):
+        value = row.get(field)
+        if isinstance(value, datetime):
+            row[field] = value.isoformat()
+    return row
 
 
 class PostgresStore:
     """PostgreSQL implementation of the ingestion Store contract.
 
     The Python crawler uses a privileged database connection (DATABASE_URL).
-    The public Deno MCP runtime uses a separate read-only PostgREST role.
+    The Deno MCP runtime uses a separate read-only Supabase client.
     """
 
     def __init__(self, database_url: str):
@@ -45,14 +67,13 @@ class PostgresStore:
         self.conn.close()
 
     def mark_discovered(self, url: str) -> None:
-        clean = canonicalize_url(url)
         self.conn.execute(
             """
             insert into public.pages (url, status, first_seen_at)
             values (%s, 'discovered', %s)
             on conflict (url) do nothing
             """,
-            (clean, utc_now()),
+            (canonicalize_url(url), _now()),
         )
 
     def mark_failed(self, url: str, error: str) -> None:
@@ -67,7 +88,7 @@ class PostgresStore:
                    last_checked_at = %s
              where url = %s
             """,
-            ((error or "Unknown fetch error")[:1000], utc_now(), clean),
+            ((error or "Unknown fetch error")[:1000], _now(), clean),
         )
 
     def mark_rejected(self, url: str) -> None:
@@ -82,7 +103,7 @@ class PostgresStore:
                    last_checked_at = %s
              where url = %s
             """,
-            (utc_now(), clean),
+            (_now(), clean),
         )
 
     def get_page(self, url: str) -> dict[str, Any] | None:
@@ -90,14 +111,13 @@ class PostgresStore:
             "select * from public.pages where url = %s",
             (canonicalize_url(url),),
         ).fetchone()
-        return dict(row) if row else None
+        return _serialize_page(dict(row)) if row else None
 
     def all_page_urls(self) -> list[str]:
         rows = self.conn.execute("select url from public.pages order by url").fetchall()
         return [row["url"] for row in rows]
 
     def put_page_state(self, state: Any) -> None:
-        """Persist a PageState from the shared seen-state abstraction."""
         self.conn.execute(
             """
             insert into public.pages (
@@ -118,9 +138,9 @@ class PostgresStore:
                 state.content_hash,
                 state.fail_count,
                 state.last_error,
-                state.first_seen_at,
-                state.last_checked_at,
-                state.last_changed_at,
+                _as_datetime(state.first_seen_at),
+                _as_datetime(state.last_checked_at),
+                _as_datetime(state.last_changed_at),
             ),
         )
 
@@ -130,7 +150,7 @@ class PostgresStore:
         data["source_url"] = url
         data_json = json.dumps(data, ensure_ascii=False, sort_keys=True)
         digest = hashlib.sha256(data_json.encode("utf-8")).hexdigest()
-        now = utc_now()
+        now = _now()
 
         old = self.conn.execute(
             "select content_hash from public.pages where url = %s",
@@ -143,7 +163,7 @@ class PostgresStore:
         with self.conn.transaction():
             self.conn.execute(
                 """
-                insert into public.pages (
+                insert into public.pages as existing_pages (
                     url, status, content_hash, first_seen_at,
                     last_checked_at, last_changed_at, fail_count, last_error
                 ) values (%s, 'parsed', %s, %s, %s, %s, 0, null)
@@ -152,8 +172,8 @@ class PostgresStore:
                     content_hash = excluded.content_hash,
                     last_checked_at = excluded.last_checked_at,
                     last_changed_at = case
-                        when public.pages.content_hash = excluded.content_hash
-                        then public.pages.last_changed_at
+                        when existing_pages.content_hash = excluded.content_hash
+                        then existing_pages.last_changed_at
                         else excluded.last_changed_at
                     end,
                     fail_count = 0,
@@ -211,7 +231,7 @@ class PostgresStore:
         revisit_hours: int = 24,
         seen_store=None,
     ) -> list[str]:
-        now = datetime.now(timezone.utc)
+        now = _now()
         requested_company = slugify(company or "")
         pending: list[tuple[int, str]] = []
 
@@ -237,15 +257,9 @@ class PostgresStore:
             elif status in {"failed", "rejected"} and failures < 3:
                 priority = 2
             elif status == "parsed":
-                checked = value("last_checked_at")
                 try:
-                    if isinstance(checked, datetime):
-                        checked_at = checked
-                    else:
-                        checked_at = datetime.fromisoformat(checked or "")
-                    if checked_at.tzinfo is None:
-                        checked_at = checked_at.replace(tzinfo=timezone.utc)
-                    if checked_at < now - timedelta(hours=revisit_hours):
+                    checked_at = _as_datetime(value("last_checked_at"))
+                    if checked_at is None or checked_at < now - timedelta(hours=revisit_hours):
                         priority = 3
                 except (TypeError, ValueError):
                     priority = 3
@@ -264,6 +278,7 @@ class PostgresStore:
         batch: str | None = None,
         limit: int = 10,
     ) -> list[dict[str, Any]]:
+        company_slug = slugify(company) if company else None
         rows = self.conn.execute(
             """
             select i.id, i.source_url as url, i.company, i.role, i.batch, i.branch,
@@ -283,10 +298,7 @@ class PostgresStore:
             """,
             (
                 query, query, query, query,
-                slugify(company) if company else None,
-                slugify(company) if company else None,
-                slugify(company) if company else None,
-                company,
+                company_slug, company_slug, company_slug, company,
                 role_family, role_family,
                 batch, batch,
                 max(1, min(int(limit), 50)),
@@ -333,15 +345,21 @@ class PostgresStore:
         return [dict(row) for row in rows]
 
     def experience_records(self, company: str, limit: int = 20) -> list[dict[str, Any]]:
+        slug = slugify(company)
         rows = self.conn.execute(
             """
             select data_json
               from public.interviews
-             where company_slug = %s or company_slug like %s
-             order by interview_date desc nulls last
+             where company_slug = %s
+                or company_slug like %s
+                or extensions.similarity(company, %s) >= 0.30
+             order by
+                case when company_slug = %s then 0
+                     when company_slug like %s then 1 else 2 end,
+                interview_date desc nulls last
              limit %s
             """,
-            (slugify(company), slugify(company) + "%", max(1, min(limit, 50))),
+            (slug, slug + "%", company, slug, slug + "%", max(1, min(limit, 50))),
         ).fetchall()
         return [row["data_json"] for row in rows]
 
@@ -350,7 +368,8 @@ class PostgresStore:
             """
             select count(*)::bigint as total
               from public.interviews
-             where company_slug = %s or company_slug like %s
+             where company_slug = %s
+                or company_slug like %s
                 or extensions.similarity(company, %s) >= 0.30
             """,
             (slugify(company), slugify(company) + "%", company),
@@ -359,12 +378,7 @@ class PostgresStore:
 
     def company_names(self, limit: int = 5) -> list[str]:
         rows = self.conn.execute(
-            """
-            select distinct company
-              from public.interviews
-             order by company
-             limit %s
-            """,
+            "select distinct company from public.interviews order by company limit %s",
             (max(1, limit),),
         ).fetchall()
         return [row["company"] for row in rows]

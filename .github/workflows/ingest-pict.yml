@@ -3,7 +3,7 @@ name: Ingest PICT Live
 on:
   workflow_dispatch:
   schedule:
-    # Weekly refresh; first population can be started manually.
+    # Weekly discovery; parsed pages are refreshed after 30 days.
     - cron: "0 2 * * 1"
 
 permissions:
@@ -19,34 +19,29 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: pip
-
       - name: Install crawler and Postgres dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install -e ".[postgres]"
-
       - name: Install Crawl4AI browser dependencies
         run: crawl4ai-setup
-
       - name: Run incremental PICT ingestion
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           CRAWL_CONCURRENCY: "1"
           CRAWL_MIN_DELAY_SECONDS: "1.0"
-          REVISIT_HOURS: "168"
+          REVISIT_HOURS: "720"
         run: |
           if [ -z "$DATABASE_URL" ]; then
             echo "Missing GitHub Actions secret DATABASE_URL"
             exit 1
           fi
           python -m pict_mcp.cli crawl --max 5000
-
       - name: Report ingestion status
         if: always()
         env:

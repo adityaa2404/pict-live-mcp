@@ -105,7 +105,7 @@ pip install -e ".[dev]"
 crawl4ai-setup
 ```
 
-For Postgres ingestion, install:
+For Postgres ingestion:
 
 ```bash
 pip install -e ".[postgres]"
@@ -142,9 +142,9 @@ The crawler discovers interview pages and persists each parsed experience as it 
 
 ### Scheduled ingestion
 
-The `.github/workflows/ingest-pict.yml` workflow supports manual runs and a weekly refresh. Add a GitHub Actions repository secret named `DATABASE_URL` containing the Supabase Session Pooler connection string.
+The `.github/workflows/ingest-pict.yml` workflow supports manual runs and weekly discovery. Add a GitHub Actions repository secret named `DATABASE_URL` containing the Supabase Session Pooler connection string.
 
-The scheduled job uses a seven-day revisit interval to avoid re-fetching every unchanged article every week. Discovery still checks the sitemap, company directory and company pages so it can find newly added interviews.
+New pages are discovered weekly. Previously parsed pages become eligible for refresh after 30 days, avoiding a full re-fetch of unchanged articles every week.
 
 ## Supabase setup
 
@@ -176,7 +176,7 @@ supabase start
 supabase db reset
 ```
 
-The migration enables RLS and grants the anonymous role **SELECT only** on the interview and page tables. The read RPCs execute as the caller and are also read-only. The Python ingestion connection writes directly using the database credentials.
+The migration enables RLS and grants the anonymous role **SELECT only** on the interview and page tables. The read RPCs execute as the caller and are read-only. The Python ingestion connection writes directly using the database credentials.
 
 ### Run the Edge Function locally
 
@@ -190,7 +190,7 @@ Local MCP endpoint:
 http://localhost:54321/functions/v1/pict-live-mcp
 ```
 
-The function expects the Supabase project URL and anon/publishable key in its Edge Function environment. Supabase provides these project values to hosted functions; check the local function environment when running the local stack.
+The function expects the Supabase project URL and anon/publishable key in its Edge Function environment. Supabase supplies project values to hosted functions; check the local function environment when running the local stack.
 
 ### Deploy
 
@@ -228,13 +228,13 @@ The Deno tools do not call an LLM or access the PICT website.
 
 ## Local Python FastMCP server
 
-The existing Python FastMCP server remains available for local development. It uses SQLite by default, or the same Supabase Postgres backend when `DATABASE_URL` is configured:
+The Python FastMCP server remains available for local development. It uses SQLite by default, or the same Supabase Postgres backend when `DATABASE_URL` is configured:
 
 ```bash
 python -m pict_mcp.server
 ```
 
-It is not the deployed Supabase endpoint. The Deno Edge Function is the remote entry point.
+It is not the deployed Supabase endpoint. The Deno Edge Function is the remote MCP entry point.
 
 ## Tests and validation
 
