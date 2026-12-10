@@ -81,7 +81,23 @@ begin
         when insufficient_privilege then
             null;
     end;
+    begin
+        perform 1 from public.interviews;
+        raise exception 'anon unexpectedly has direct SELECT on interviews';
+    exception when insufficient_privilege then null;
+    end;
+    begin
+        perform 1 from public.crawl_runs;
+        raise exception 'anon unexpectedly has direct SELECT on crawl_runs';
+    exception when insufficient_privilege then null;
+    end;
+    if public.get_experience('ci-smoke-acme', null) ->> 'id' <> 'ci-smoke-acme' then
+        raise exception 'get_experience did not return smoke record';
+    end if;
+    if (public.get_experience('ci-smoke-acme', null) -> 'data_json') ? 'comments' then
+        raise exception 'public projection leaked comments';
+    end if;
 end;
-$$;
+$;
 
 rollback;
