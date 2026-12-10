@@ -352,7 +352,7 @@ class PostgresStore:
               from public.interviews
              where company_slug = %s
                 or company_slug like %s
-                or extensions.similarity(company, %s) >= 0.30
+                or company %% %s
              order by
                 case when company_slug = %s then 0
                      when company_slug like %s then 1 else 2 end,
