@@ -41,6 +41,16 @@ function slugify(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
 }
 
+function canonicalizeUrl(value: string): string {
+  const parsed = new URL(value);
+  parsed.protocol = parsed.protocol.toLowerCase();
+  parsed.hostname = parsed.hostname.toLowerCase();
+  parsed.search = '';
+  parsed.hash = '';
+  parsed.pathname = parsed.pathname.replace(/\\/+$/, '');
+  return parsed.toString().replace(/\\/$/, '');
+}
+
 function normalizeRoleFamily(value?: string): string | null {
   if (!value) return null;
   const normalized = value.trim().toLowerCase();
@@ -188,13 +198,13 @@ async function companyOverview(
       ...(record.rounds ?? []).flatMap((round) => textValues(round.questions)),
     ];
     for (const question of candidates) {
+      if (questions.length >= 30) break;
       if (typeof question !== 'string' || !question.trim()) continue;
       const key = question.toLocaleLowerCase();
       if (!questionKeys.has(key)) {
         questionKeys.add(key);
         questions.push(question.trim());
       }
-      if (questions.length >= 30) break;
     }
   }
 
@@ -438,7 +448,7 @@ export function registerPictTools(server: McpServer, db: SupabaseClient): void {
     async ({ id, url, include }) => {
       if (Boolean(id) === Boolean(url)) throw new Error('Provide exactly one of id or url.');
       let query = db.from('interviews').select('id, company, source_url, data_json');
-      query = id ? query.eq('id', id) : query.eq('source_url', url);
+      query = id ? query.eq('id', id) : query.eq('source_url', canonicalizeUrl(url));
       const { data, error } = await query.maybeSingle();
       if (error) throw new Error('Experience lookup failed: ' + error.message);
       if (!data) return toolResult({ found: false, message: 'No stored experience matched that id or URL.' });
