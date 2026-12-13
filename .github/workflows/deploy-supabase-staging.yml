@@ -51,8 +51,9 @@ jobs:
             exit 1
           fi
 
-      - name: Apply Supabase Auth OAuth configuration
-        run: supabase config push --remote="$SUPABASE_PROJECT_REF" --yes
+      # Auth OAuth settings are configured once in the Supabase Dashboard.
+      # Avoid "supabase config push" here: its config-read API requires broad
+      # unrelated scopes (including database/config reads) on scoped PATs.
 
       - name: Apply reviewed database migrations
         run: supabase db push --remote="$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PASSWORD" --yes
