@@ -48,6 +48,9 @@ jobs:
             exit 1
           fi
 
+      - name: Apply Supabase Auth OAuth configuration
+        run: supabase config push --remote="$SUPABASE_PROJECT_REF" --yes
+
       - name: Apply reviewed database migrations
         run: supabase db push --remote="$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PASSWORD" --yes
 
@@ -67,6 +70,12 @@ jobs:
 
           metadata="$(curl --fail --silent --show-error "$endpoint/oauth-protected-resource")"
           echo "$metadata" | grep -q 'authorization_servers'
+          echo "$metadata" | grep -q "https://${SUPABASE_PROJECT_REF}.supabase.co/auth/v1"
+
+          auth_metadata="$(curl --fail --silent --show-error "https://${SUPABASE_PROJECT_REF}.supabase.co/.well-known/oauth-authorization-server/auth/v1")"
+          echo "$auth_metadata" | grep -q '/auth/v1/oauth/authorize'
+          echo "$auth_metadata" | grep -q '/auth/v1/oauth/token'
+          echo "$auth_metadata" | grep -q '/auth/v1/oauth/clients/register'
 
           consent_status="$(curl --silent --show-error --output /tmp/mcp-consent.html --write-out '%{http_code}' \
             "$endpoint/oauth/consent?authorization_id=deployment-smoke")"
