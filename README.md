@@ -341,6 +341,8 @@ Configure these GitHub Environment values before running it:
 |---|---|---|
 | Secret | `SUPABASE_ACCESS_TOKEN` | Supabase personal access token |
 | Secret | `SUPABASE_DB_URL` | Full shared Session pooler URI from Supabase Connect; session mode, IPv4, port 5432 (contains DB password) |
+
+Copy the complete URI from the **Shared pooler** connection-string field (use the copy icon beside the URI, not the individual connection parameters). Replace the password placeholder before saving it as a GitHub secret. Percent-encode reserved characters in the password. The workflow validates that the parsed host is the pooler host, the username is `postgres.<project-ref>`, the port is `5432`, and the database is `postgres`; it never prints the URI or password.
 | Variable | `SUPABASE_PROJECT_REF` | 20-character Supabase project ref |
 | Variable (optional) | `MCP_ALLOWED_ORIGINS` | Exact allowed browser origins; omit for origin-less native/server-to-server clients |
 
