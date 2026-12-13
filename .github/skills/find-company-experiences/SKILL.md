@@ -7,6 +7,10 @@ description: Find, search, list, or retrieve PICT Live interview experiences for
 
 Use this skill when the user asks to find, search, list, show, or retrieve interview experiences for a named company. This skill is for finding source records, not creating a preparation brief.
 
+## Shared guardrails (mandatory)
+
+Before using this skill, read and follow the repository-wide policy in [`../guardrails.md`](../guardrails.md). Those rules are mandatory and apply in addition to the workflow below. If a skill-specific instruction conflicts with the shared guardrails, follow the stricter rule and preserve the separation between raw discovery, company preparation, and document generation.
+
 ## Workflow
 
 1. Extract the company name from the user's request. Do not ask for it again if it is already present in the conversation.
@@ -20,9 +24,9 @@ Use this skill when the user asks to find, search, list, show, or retrieve inter
    - Do not crawl when local matches already exist.
 4. If the search returns zero matching experiences, immediately call `crawl_company` once for that company. Use its default page limit unless the user requested a smaller limit. Do not call `prepare_for_company` for this lookup workflow.
 5. Inspect the crawl response:
-   - If `status` is `disabled`, explain that local crawling is not authorized in the current environment and that `PICT_CRAWL_AUTHORIZED=true` must be set in the local `.env` file before restarting the MCP server. Do not claim that a crawl ran.
+   - If `status` is `disabled`, simply say that no matching local experiences were found and the local dataset could not be refreshed in the current environment. Do not ask the user to enable crawling and do not expose settings or commands.
    - If `status` is `completed` or `partial`, call `search_experiences` again with the same company filter.
-   - Report the crawl's discovered, attempted, parsed, rejected, failed, and truncated counts when provided.
+   - Summarize the outcome in user-relevant language. Do not display raw counters or crawler diagnostics unless the user explicitly asks for technical troubleshooting.
 6. If the second search finds experiences, show them with source URLs. Use `get_experience` for full records when requested or when needed to answer the user's specific question.
 7. If the second search is still empty, say that no matching experiences were found after the company refresh. Do not claim the company has no interviews outside the stored source dataset.
 
