@@ -203,7 +203,7 @@ URL-encode special characters in the password. Never put this connection string 
 
 ### Crawl PICT Live
 
-The repository owner has confirmed permission for the crawler. Crawling is still an explicit, opt-in operation. The local `find-company-experiences` Copilot skill requests a company-scoped refresh only after a zero-result local search and only when crawling is authorized. No scheduled crawler is configured in this repository.
+The repository owner has confirmed permission for the crawler. For raw company-experience discovery, the local `find-company-experiences` Copilot skill automatically attempts one company-scoped refresh after local search (and spelling correction) return no matches. It never asks the end user for crawl confirmation. The server-side authorization gate and page cap still apply; if crawling is disabled in the environment, the tool reports that it could not refresh the local dataset. No scheduled crawler is configured in this repository.
 
 Set the following in the worker environment or local `.env`:
 
