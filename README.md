@@ -2,7 +2,7 @@
 
 A source-grounded interview intelligence service for PICT Live. The repository separates **Python batch ingestion** from the **remotely hosted MCP runtime**.
 
-- Python validates owner-provided exports today; a documented API or signed webhook can become the incremental source when available.
+- Python supports authorized Crawl4AI ingestion and validates owner-provided JSONL exports; a documented API or signed webhook can provide incremental updates later.
 - Supabase PostgreSQL stores normalized interview records, content hashes, ingestion run metadata and the full-text search index.
 - Crawl4AI is an authorized ingestion adapter for the approved source. It remains opt-in and is run manually or on an explicitly configured schedule.
 - A Deno Edge Function exposes seven MCP tools over Streamable HTTP.
@@ -14,11 +14,11 @@ The online MCP path never crawls PICT Live. A user search reads Supabase only.
 
 ```text
                APPROVED DATA SOURCE
-       Owner export / documented API / signed webhook
+       Owner export / documented API / authorized crawl
                            |
                            v
                  Python ingestion layer
-       JSONL importer -> Pydantic validation -> redaction
+     Crawl4AI or JSONL -> Pydantic validation -> redaction
                            |
                            v
                     Supabase Postgres
@@ -134,10 +134,17 @@ DATABASE_URL=postgresql://postgres.<project-ref>:<password>@<session-pooler-host
 
 Use the exact connection string from Supabase Dashboard → Connect → Session Pooler. URL-encode special characters in the password.
 
-Use an owner-provided API, signed webhook, or export for production. Import an approved JSONL export (one Interview-shaped JSON object per line):
+For the authorized crawler, set `PICT_CRAWL_AUTHORIZED=true` in the worker environment and run:
+
+    python -m pict_mcp.cli crawl --max 5000
+    python -m pict_mcp.cli stats
+
+For a source-owner-provided export (one Interview-shaped JSON object per line), use:
 
     python -m pict_mcp.cli import-jsonl ./approved-export.jsonl
     python -m pict_mcp.cli stats
+
+The GitHub Actions crawler is manual-only. Add repository variable `PICT_LIVE_CRAWL_AUTHORIZED=true`, add the Postgres connection string as secret `DATABASE_URL`, then run **Actions → Ingest PICT Live → Run workflow**.
 
 The importer validates each row with the Interview model, removes comments, redacts email and Indian phone patterns, and upserts each record independently. Re-running the same export is safe. Malformed records are reported by line number without echoing their content, and the command exits non-zero if any rows fail.
 
