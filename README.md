@@ -345,7 +345,7 @@ Configure these GitHub Environment values before running it:
 | Variable | `SUPABASE_PROJECT_REF` | 20-character Supabase project ref |
 | Variable (optional) | `MCP_ALLOWED_ORIGINS` | Exact allowed browser origins; omit for origin-less native/server-to-server clients |
 
-Run it from **GitHub → Actions → Deploy Supabase Staging → Run workflow**, selecting the feature branch. This manual workflow is not required when the Supabase GitHub integration is already deploying that same target.
+After this workflow file is available on the repository's default branch, run it from **GitHub → Actions → Deploy Supabase Staging → Run workflow**, selecting the feature branch as the ref. GitHub does not offer `workflow_dispatch` for a workflow file that exists only on a non-default branch. This manual workflow is not required when the Supabase GitHub integration is already deploying that same target.
 
 ### Manual CLI commands
 
@@ -490,7 +490,7 @@ The GitHub Actions CI workflow performs the following checks:
 3. Applies the schema migration and the RPC-access restriction migration.
 4. Runs SQL smoke tests proving direct `anon` and `authenticated` RPC calls are denied while `service_role` can read the sanitized records.
 5. Runs Python unit and Postgres integration tests.
-6. Runs `deno check` for the Edge Function and Deno tests for the OAuth consent page and OAuth-only token-claim validator.
+6. Runs `deno check` for the Edge Function and Deno tests for the OAuth consent page, OAuth-only token-claim validator, and origin policy.
 
 CI does not deploy to your Supabase project, import production records, test a live crawl, configure Supabase Auth users/providers, or prove full remote MCP client compatibility.
 
