@@ -124,4 +124,4 @@ app.all('*', async (c) => {
   }
 });
 // Publishes RFC 9728 resource metadata and adds WWW-Authenticate to auth failures.
-Deno.serve(withOAuthProtectedResource(app.fetch));
+Deno.serve(withOAuthProtectedResource(async (request) => await app.fetch(request)));
