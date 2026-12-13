@@ -1,214 +1,293 @@
 ---
 name: interview-prep-md
-description: Create a customized, high-signal Markdown technical interview preparation guide using company interview evidence, the user's role and stack, a job description, and their available preparation time. Invoke only after the user requests or accepts a document.
+description: Create a genuinely personalized Markdown interview-preparation guide using candidate experience evidence, the user's background, role, job description, and actual preparation timeline. Invoke only when the user requests or accepts a document.
 ---
 
 # Interview Prep MD Maker
 
-Create a practical, customized Markdown interview guide for the user's target company and role. This is an independent document-generation skill. It is not an MCP tool and must not be folded into the `prepare-for-company` skill.
+Create a practical, high-signal, customized Markdown interview guide for the user's target company and role. The guide must help this specific candidate decide what to study, in what order, and how to track readiness. Do not produce a generic SDE syllabus with a company name pasted into the title.
 
-## 1. Activation and context gathering
+This is an independent Copilot skill. It is not an MCP tool and must not be folded into `prepare-for-company`.
 
-### Activation rule
+## 1. Activation and handoff
 
-- Invoke this skill only when the user explicitly asks for a preparation document or accepts the offer to create one after receiving a company-preparation brief.
-- If the user only asked for a company-preparation brief and has not accepted the document offer, do not create a file.
-- Reuse the current conversation, the completed preparation brief, and the original `prepare_for_company` evidence pack. Do not repeat retrieval or ask the user to provide facts already available.
+- Invoke this skill only when the user explicitly requests a preparation document or accepts the offer after receiving a company-preparation brief.
+- If the user has only requested a preparation brief and has not accepted the document offer, do not create a file.
+- Reuse the complete preparation brief and original `prepare_for_company` evidence pack from the current conversation. Do not call MCP tools again just to rebuild evidence already available.
+- Treat the handoff from `prepare-for-company` as context, not as a rigid template. Reorganize the information to make the document useful for the candidate.
+- This skill owns context gathering, document structure, file creation, and later checklist updates.
 
-### Build a context profile
+## 2. Build the candidate and role profile before writing
 
-Extract what is already known:
+First inspect the current conversation, the preparation brief, the tool evidence, and any files the user has explicitly supplied. Where useful, inspect obvious workspace files with names such as `resume`, `cv`, `job-description`, or `jd`; do not trawl unrelated folders or assume a file exists.
 
-- **Company and target role:** company, role title, level, team/domain if known.
-- **Candidate background:** branch/degree, experience level, projects, internships, resume details, and strengths or weak areas explicitly shared by the user.
-- **Language and stack:** primary programming language, frameworks, databases, tools, and role-specific technologies.
-- **Hiring process:** OA platform, round sequence, format, duration, and assessment topics when supported by the evidence pack, job description, or user-provided information.
-- **Preparation window:** target interview date, days remaining, and realistic daily study time.
-- **Job description:** responsibilities, required skills, preferred skills, and explicit evaluation areas.
-- **Constraints:** exams, classes, work, commute, or other time limitations only when stated by the user and relevant to scheduling.
+Extract the following where available:
 
-### Ask only for material missing information
+| Context | What to extract |
+|---|---|
+| Target | Company, exact role, level, team/domain |
+| Candidate | Degree/branch, experience, internships, projects, achievements |
+| Technical profile | Primary coding language, frameworks, databases, tools, strongest areas |
+| Gaps | Topics the user says they struggle with, weak areas shown by prior discussion, skills absent from the JD |
+| Hiring process | OA platform, sequence, round format, duration, topics, and logistics |
+| Timeline | Interview date, days remaining, daily available study hours |
+| JD | Required skills, preferred skills, responsibilities, and explicit evaluation signals |
+| Constraints | Exams, classes, work, commute, or other time constraints explicitly stated by the user |
 
-- First inspect the conversation and preparation brief. Never ask the user to repeat known details.
-- Ask for missing information only when it materially changes the document. The most useful missing details are usually the target role, job description, interview date/days remaining, or available preparation time.
-- Ask one concise follow-up message, grouping only the genuinely necessary missing details. Do not turn this into a long questionnaire.
-- If the user does not have a JD or exact interview date, proceed with the available evidence and mark those fields as **Not provided**. Do not block useful document creation.
-- Never invent compensation, location, assessment platform, target date, round duration, hiring-loop order, or elimination weight.
+Do not infer a fact just because it is common for the role. Keep user facts separate from candidate-report evidence.
 
-## 2. Evidence hierarchy and confidence labels
+### Ask only for high-impact missing context
 
-Use information in this order:
+- Never ask the user to repeat information already present in the conversation or supplied files.
+- Identify which missing fields would materially change priorities or the schedule. Usually these are the exact target role, primary language, interview date/days remaining, daily preparation time, and a JD when one exists.
+- Ask one compact follow-up message containing only the necessary missing details. Do not send a long questionnaire.
+- If the user says to proceed without answering, or the missing information is genuinely unavailable, continue and label the field **Not provided**.
+- Do not block document creation because a JD, resume, platform, compensation detail, location, or interview date is unavailable.
+- Never invent compensation, bond, location, assessment platform, target date, round duration, hiring-loop order, scoring, cut-off, or elimination weight.
 
-1. **User-provided facts:** current role target, resume, JD, interview invitation, timeline, preferences, and constraints.
-2. **Company-specific candidate evidence:** the `prepare_for_company` pack and linked interview experiences.
-3. **General preparation recommendations:** your own role-based guidance and curated practice suggestions.
+## 3. Evidence hierarchy and confidence labels
 
-Make the distinction visible in the document:
+Use sources in this order:
 
-- **Reported:** explicitly stated in one or more candidate experiences.
-- **Repeated pattern:** supported by multiple distinct candidate experiences. State the count where possible.
-- **JD requirement:** explicitly required or preferred in the supplied job description.
-- **Recommended practice:** suggested by you; not a claim about what the company asked.
-- **Unknown / not reported:** unavailable in the sources.
+1. **User-provided facts:** role target, resume, JD, interview invitation, timeline, constraints, and stated preferences.
+2. **Company-specific candidate evidence:** the `prepare_for_company` evidence pack and its candidate-experience source URLs.
+3. **Role-based recommendations:** general technical preparation recommendations appropriate to the level and role.
 
-Never convert a single candidate's report into a guaranteed company process. Do not fabricate questions, stages, technologies, cut-offs, duration, elimination weights, or selection criteria. When a value is unavailable, write **Not reported** or omit the field; do not estimate it.
+Label claims consistently:
 
-## 3. File naming and creation
+- **Reported:** explicitly stated in a candidate experience. Include the source.
+- **Repeated pattern:** supported by multiple distinct candidate experiences. State the count, such as "reported by 2 of 5 candidates".
+- **JD requirement:** explicitly present in the supplied job description.
+- **Candidate-specific priority:** important because of this user's background, target role, or stated weak area.
+- **Recommended practice:** a suggested exercise or topic, not a claim that the company asked it.
+- **Not reported:** unavailable in the available evidence.
 
-- Create a Markdown file in the current workspace, preferably in `interview-prep/`.
-- Use a filesystem-safe filename: `<company>-<role>-prep.md`, lowercased and hyphenated. If the role is unknown, use `<company>-interview-prep.md`.
-- Do not overwrite an existing file. Add a numeric suffix such as `-2`, unless the user explicitly asks to update a particular existing document.
-- Use relative links for workspace files where appropriate and normal source URLs for candidate experiences.
-- After creating the file, report the exact workspace-relative path.
+Important distinctions:
 
-## 4. Required document structure
+- A topic can be a high study priority even when reported by only one candidate. Explain that the priority is based on relevance or risk, not frequency.
+- Do not call a question, round, technology, or pattern common unless multiple independent experiences support it.
+- Never turn one candidate's report into a guaranteed company process.
+- Do not fabricate questions, stages, technologies, cut-offs, duration, scoring, elimination weights, or selection criteria.
+- Missing evidence is not evidence that a topic will not be tested.
+- If the pack contains only one experience, state clearly that it is a single-candidate snapshot, not a repeated company pattern.
 
-Use the sections below as the default template. Omit a section only when it is genuinely irrelevant to the role. For sections with no evidence, retain a brief **Not reported** note when the absence itself helps set expectations.
+## 4. Decide what belongs in the document
+
+Before drafting, rank the preparation areas using these factors:
+
+1. Direct evidence from candidate reports.
+2. Explicit importance in the job description.
+3. Relevance to the exact role and seniority.
+4. The candidate's stated or demonstrated weak areas.
+5. Time remaining and likely return on study effort.
+
+Produce a compact priority map:
+
+| Priority | Area | Why it matters | Evidence type | Expected effort |
+|---|---|---|---|---|
+
+Use **High / Medium / Optional** with a short rationale. Do not give every topic High priority. Prefer a small set of high-value topics over an exhaustive syllabus.
+
+Omit or shorten sections that do not apply. For example, do not force SQL, OS, networking, LLD, HLD, frontend, electronics, or AI/ML into every guide. Select subjects based on the target role, JD, and evidence.
+
+## 5. Give concrete practice tasks, not placeholders
+
+For every coding/DSA pattern selected:
+
+- Include 2–3 named representative problems, where appropriate.
+- Provide platform and difficulty (Easy / Medium / Hard).
+- Include a working direct problem URL only when the URL is known or can be verified. If it cannot be verified, show the exact problem title and platform without inventing a link.
+- Explain in one sentence why the problem practices the target pattern.
+- Distinguish recommended problems from company-reported questions.
+- Match the problems to the user's primary language and current level where known.
+- Avoid vague placeholders such as "solve 2–3 subset-sum problems" or "practice some graph questions".
+
+For system design, LLD, debugging, domain, and behavioral preparation, provide similarly concrete prompts and a clear deliverable (for example, draw an object model, explain a trade-off, write a STAR story, or implement a timed solution).
+
+Do not dump a large unprioritized problem list. Prefer a small curated set with explicit purpose.
+
+## 6. Generate a realistic plan from the actual timeline
+
+Use the user's actual interview date and available study time whenever known.
+
+- Calculate the number of preparation days from the supplied target date and current date; do not guess a target date.
+- Distribute work across the actual remaining days. Show date/day, topic, concrete tasks, and realistic time budget.
+- Reserve time for mocks and final revision when the available window permits.
+- Prioritize the highest-yield topics and the candidate's weaknesses; do not distribute time equally by default.
+- Respect exams, classes, work, commute, and other constraints explicitly stated by the user.
+- Do not schedule more study time than the user says is available.
+- If the interview date is unknown, ask for it when the schedule would materially benefit. If the user does not provide it, create an **ordered study roadmap** rather than pretending it is a day-by-day calendar.
+- An ordered roadmap should contain a sensible number of sessions based on the amount of material, not an arbitrary seven sessions. State that the sequence is flexible and should be compressed or expanded around the eventual interview date.
+- If daily availability is unknown, do not silently assume several hours per day. Use task-based estimates and label the schedule as provisional.
+
+## 7. Required Markdown structure
+
+Use this as a flexible template, not a checklist of sections that must all be filled. Keep sections that matter for this role and omit genuinely irrelevant ones.
 
 # <Company> — <Role> Interview Preparation
 
-> **Purpose:** Customized preparation guide based on the supplied role context, job description, and available candidate-reported interview evidence. This is a study aid, not an official company hiring guide.
+> **Purpose:** A personalized preparation guide based on the candidate's context, supplied job description, and available candidate-reported interview evidence. This is a study aid, not an official company hiring guide.
 
 ## Quick Profile
 
 | Field | Details |
 |---|---|
 | Company | <company> |
-| Target role / level | <role / level or Not provided> |
-| Domain / team | <if known> |
-| Location / work mode | <if provided> |
-| Primary language | <language or To confirm> |
-| Key stack | <stack grounded in JD/user context> |
-| Interview / target date | <date or Not provided> |
-| Time remaining | <days or Not provided> |
-| Daily preparation time | <hours or Not provided> |
-| Assessment platform | <if reported or supplied> |
-| Evidence base | <N candidate experiences; roles/batches if available> |
-| JD | <provided / not provided> |
+| Target role / level | <role / level> |
+| Domain / team | <if known, otherwise Not provided> |
+| Location / work mode | <only if supplied> |
+| Primary language | <confirmed language or Not provided> |
+| Key stack | <only user/JD/evidence-supported stack> |
+| Interview date | <date or Not provided> |
+| Time remaining | <calculated or Not provided> |
+| Daily preparation time | <confirmed value or Not provided> |
+| Assessment platform | <reported/supplied or Not reported> |
+| Compensation / bond | <only if explicitly supplied and relevant> |
+| Evidence base | <number, roles, batches, and sample limitations> |
+| Job description | <provided / not provided> |
 
 ## 1. Hiring Process and OA Breakdown
 
-Provide a table with columns such as:
+Use a table with columns such as:
 
-| Stage | Reported format and topics | Evidence / source | What to prepare | Unknowns |
+| Stage | Reported format and topics | Source / confidence | Preparation implication | Unknowns |
 |---|---|---|---|---|
 
 - Include only stages supported by candidate reports, the supplied JD, or direct user information.
-- Preserve differences between candidates; do not force all reports into one linear process.
+- Preserve each candidate's sequence and differences; do not merge reports into a single definitive process.
 - Add duration, platform, scoring, cut-off, or elimination weight only when explicitly available.
-- When sequence differs across reports, say so.
-- Follow with a compact **What is consistent vs. what varies** summary.
+- Follow with a short **Consistent signals vs. candidate-specific details** summary.
 
-## 2. High-Yield DSA and Coding Patterns
+## 2. Priority Map and High-Yield Coding Patterns
 
-Include this section for software, backend, full-stack, and coding-heavy roles. Adapt the number of patterns to the evidence and preparation window; usually prioritize 4–6 rather than listing everything.
+Start with the priority map from Section 4.
 
-For each pattern, include:
+For each selected DSA/coding pattern, include:
 
-- **Priority:** High / Medium / Optional, with a brief reason based on reported topics, JD requirements, or role relevance.
-- **Core idea:** what the user should be able to recognize and explain.
-- **Expected complexity:** appropriate time and space complexity targets, where relevant.
-- **Practice set:** 2–3 representative problems with platform and difficulty labels.
-- **Readiness check:** a concrete ability the user should demonstrate.
+- **Priority and rationale:** why this candidate should study it now.
+- **Evidence:** reported once, repeated, JD requirement, or recommended practice.
+- **Core idea:** what to recognize, derive, or explain.
+- **Complexity:** appropriate time/space target where relevant.
+- **Practice set:** 2–3 named problems with platform, difficulty, and verified links where possible.
+- **Readiness check:** a concrete outcome the candidate should demonstrate.
 
-Separate reported algorithm topics from recommended practice problems. Do not claim that a recommended LeetCode problem was asked by the company. Prefer problems that match the user's stated language and skill level. Do not overload the guide with an unprioritized problem dump.
+Include only patterns relevant to the job and evidence. Usually 4–6 are enough for a coding-heavy role. For non-coding roles, replace this section with role-specific problem-solving or domain practice.
 
-For non-coding roles, replace this section with the relevant technical problem-solving or domain-practice section.
+## 3. Core CS, Databases, and Role Fundamentals
 
-## 3. Core CS Fundamentals, Databases, and SQL
+Tailor the checklist to the role and JD. Include only applicable areas:
 
-Tailor to the role and JD. For software/backend roles, include a checklist across applicable areas:
+- OOP and language fundamentals.
+- DBMS and SQL: joins, grouping, subqueries, normalization, ACID, isolation, indexes, query plans, and optimization.
+- Operating systems: processes/threads, scheduling, synchronization, memory, and deadlocks.
+- Computer networks: TCP/UDP, HTTP/HTTPS, DNS, TLS, REST, and common networking concepts.
+- Other relevant topics: distributed systems, security, cloud, embedded systems, electronics, AI/ML, or domain fundamentals.
 
-- **OOP and language fundamentals**
-- **DBMS and SQL:** joins, grouping, subqueries, normalization, transactions/ACID, indexes, query plans, and query optimization where relevant
-- **Operating systems:** processes vs. threads, scheduling, synchronization, memory, and deadlocks
-- **Computer networks:** HTTP/HTTPS, TCP/UDP, DNS, TLS, REST, and common networking fundamentals
-- **Other role-specific fundamentals:** for example, distributed systems, security, cloud, embedded systems, or electronics when supported by the role/JD/evidence
-
-Include 3–5 rapid-fire revision questions with concise answer cues. Keep full explanations out unless the user requests them. Do not include irrelevant subjects merely to fill the template.
+Include a small set of rapid-fire revision questions with concise answer cues. Avoid a generic list of every CS subject.
 
 ## 4. LLD, System Design, and Stack Deep-Dive
 
-Choose the subsection appropriate to the target role:
+Choose only tracks appropriate to the role and seniority:
 
-- **SDE/backend:** 2–3 relevant LLD prompts (for example, LRU Cache, Parking Lot, Rate Limiter) with core entities/classes, responsibilities, relationships, design principles/patterns, and important edge cases. Add system-design topics only when appropriate for the seniority.
-- **Full-stack:** API design, frontend state, component boundaries, authentication/authorization, data flow, caching, and backend integration as relevant.
-- **Java/Spring:** collections, JVM basics, concurrency, exceptions, streams, Spring IoC/DI, REST controllers, validation, JPA/Hibernate, transactions, and security as relevant to the JD.
-- **Python/backend:** Python data model, iterators/generators, async/concurrency, FastAPI/Flask, validation, ORM, database transactions, and API design as relevant.
-- **AI/ML or GenAI:** model/evaluation fundamentals, data pipeline, embeddings/retrieval, RAG evaluation, inference trade-offs, deployment, and safety/reliability where relevant.
-- **Embedded/electronics:** microcontrollers, interfaces/protocols, sensors/actuators, real-time constraints, debugging, and software-electronics integration as relevant.
+- **SDE/backend:** 2–3 relevant LLD/system prompts, core entities/classes, responsibilities, relationships, design principles, edge cases, concurrency, and trade-offs.
+- **Full-stack:** API design, frontend state, component boundaries, auth, data flow, caching, and backend integration.
+- **Java/Spring:** collections, JVM, concurrency, exceptions, streams, IoC/DI, REST, validation, JPA/Hibernate, transactions, and security where relevant.
+- **Python/backend:** Python data model, iterators/generators, async/concurrency, FastAPI/Flask, validation, ORM, transactions, and API design.
+- **AI/ML or GenAI:** model evaluation, data pipelines, embeddings/retrieval, RAG evaluation, inference trade-offs, deployment, safety, and reliability.
+- **Embedded/electronics:** microcontrollers, interfaces/protocols, sensors/actuators, real-time constraints, debugging, and software-electronics integration.
 
-Do not include every stack track. Select only the one(s) justified by the role and JD.
+Do not include every track. Select and deepen only what is justified by role context, JD, and evidence.
 
 ## 5. Resume and Project Deep-Dive
 
-Use the user's actual resume, projects, internships, and prior statements only when available in the conversation or supplied files. Do not invent project details.
+Use the candidate's actual resume, projects, internships, and statements only when they are available in the conversation or supplied workspace files. Never invent project names, metrics, architecture, technologies, or personal ownership.
 
-For each relevant project or internship, prepare:
+For each relevant project/internship, include:
 
-- **30-second pitch:** problem, solution, contribution, result.
-- **Architecture walkthrough:** components, data flow, API/database/model choices as applicable.
-- **Technical decisions:** why the stack was selected and what alternatives were considered.
-- **Trade-offs and limitations:** scalability, latency, reliability, cost, security, maintainability, or accuracy as applicable.
-- **Ownership questions:** what the user personally implemented, debugged, measured, or learned.
-- **Likely follow-ups:** clearly label as recommended practice questions, not reported company questions.
+- **30-second pitch:** problem, solution, personal contribution, and truthful result.
+- **Architecture walkthrough:** components, data flow, APIs, database/model choices as applicable.
+- **Technical decisions:** why the stack was selected and alternatives considered.
+- **Trade-offs:** performance, scalability, latency, reliability, cost, security, maintainability, or accuracy.
+- **Deep-dive questions:** specific questions derived from the actual project details.
+- **Readiness task:** for example, draw the architecture, explain one API end-to-end, or justify one design decision.
 
-Use STAR (Situation, Task, Action, Result) for experience and behavioral stories. If no resume or project details are available, provide a fill-in template instead of fabricating a pitch.
+Use STAR for experience and behavioral stories. If no resume details are available, create a clearly labelled fill-in worksheet rather than pretending to know the candidate's projects.
 
 ## 6. Company, Domain, and Behavioral Preparation
 
-Include questions explicitly reported in candidate experiences, grouped by round/topic and linked to their sources. Then add a separate set of suggested practice prompts tailored to the role and supplied context.
+- Put candidate-reported questions in one subsection, grouped by round/topic and linked to their source.
+- Put generated practice prompts in a separate subsection labelled **Recommended practice**.
+- Tailor "Why this company?", motivation, domain understanding, strengths, development areas, ownership, conflict, leadership, teamwork, failure, flexibility, and career goals to the actual role and candidate background.
+- Provide answer frameworks or cues, not fabricated personal stories.
+- Do not claim the company expects a specific answer unless the evidence supports it.
 
-Cover relevant areas such as:
+## 7. Personalized Revision Schedule
 
-- Why this company and why this role?
-- Motivation for the domain and understanding of the role.
-- Strengths, development areas, ownership, conflict, leadership, teamwork, and failure.
-- Flexibility, work location, relocation, and cross-functional work only when relevant or reported.
-- Five-year direction and career goals.
+If timeline and availability are known, create a real day-by-day schedule with:
 
-Provide answer frameworks or concise answer cues, not fabricated personal stories. Use the user's real background where available; otherwise leave prompts for the user to fill in.
+| Date / Day | Focus | Concrete tasks | Time budget | Expected output |
+|---|---|---|---|---|
 
-## 7. Day-by-Day Revision Plan
+If the date is unknown, use an ordered session roadmap, not fake dates. In either format:
 
-Create a realistic schedule using the actual time remaining and daily availability.
+- Use concrete tasks rather than broad labels such as "study DSA".
+- Allocate time according to priority and weaknesses.
+- Include timed practice and mock interviews when the time window allows.
+- Keep the plan realistic and explain any provisional assumptions.
 
-- Prioritize high-yield topics and the user's known weak areas.
-- Allocate time for coding practice, core subjects, role-specific deep dives, resume walkthroughs, and mock interviews as relevant.
-- Add a final revision / interview-eve plan when appropriate.
-- Use checkboxes for actionable tasks: `- [ ]`.
-- Do not assume a seven-day window. If the date is unknown, provide a flexible sequence (Session 1, Session 2, etc.) rather than inventing calendar dates.
-- Keep the workload plausible. Do not schedule more time than the user says is available.
+## 8. Editable Readiness Checklist
 
-## 8. Final Readiness Checklist
+Group actionable tasks by the areas relevant to this candidate, such as coding, core CS, role-specific stack, projects, behavioral, and interview logistics.
 
-Use grouped checkboxes for:
+Use GitHub-flavored Markdown checkboxes. Each item may include a lightweight status label:
 
-- Coding / problem solving
-- Core CS / role-specific fundamentals
-- Project and resume explanations
-- Company/domain understanding
-- Behavioral answers
-- Interview logistics and questions for the interviewer
+- `- [ ] **Not started** — Derive DP state and transition for two selected problems.
+- `- [ ] **In progress** — Explain the project's request/data flow without notes.
+- `- [ ] **Needs revision** — Review database indexing trade-offs.
+- `- [x] **Completed** — Solve the selected tree problem independently.
 
-Initially leave every checkbox unchecked. Do not mark anything complete on the user's behalf.
+Initially mark every item incomplete. Never mark anything completed on the candidate's behalf.
 
-## 9. Sources and Evidence Notes
+## 9. Sources, Assumptions, and Evidence Notes
 
-- List all candidate-experience source URLs used.
-- List the supplied JD or user-provided materials when appropriate.
-- Clearly state the number and scope of candidate reports.
-- Note important evidence limitations and discrepancies.
-- Keep citations close to company-specific claims, not only at the bottom.
+- List every candidate-experience URL used.
+- List supplied JD/resume materials where appropriate.
+- State the number and scope of candidate reports.
+- Explain discrepancies, missing details, and sample limitations.
+- Put sources beside company-specific claims as well as in this section.
+- Clearly identify any assumptions used to build the study schedule.
 
-## 5. Customization rules
+## 8. Checklist maintenance after creation
 
-- The document must be tailored, not a generic interview-preparation article. Prioritize the actual evidence, role, JD, user background, preparation time, and known weak areas.
-- Do not blindly include every suggested section or subject from this template. Remove irrelevant material and deepen the areas that matter.
-- Put the highest-priority items first. Explain why each major priority is high-yield.
-- Keep explanations concise but sufficiently actionable: tables, short explanations, checklists, examples, and complexity notes are preferred over walls of text.
-- Use consistent labels to distinguish **Reported**, **Repeated pattern**, **JD requirement**, **Recommended practice**, and **Not reported**.
-- GFM-compliant Markdown only: one H1 title, H2 section headings, tables, task-list checkboxes, links, and fenced code blocks with language tags when code is useful.
-- Avoid emojis, decorative badges, filler introductions, and fake certainty.
-- Do not produce full coding solutions unless the user specifically asks for them. Provide hints, approaches, and representative problem links/titles instead.
-- Ensure the output can be used as a living revision tracker. If the user later asks to update it, preserve completed checklist states, update only the requested items, and do not reset progress.
+When the user later asks to update the document:
+
+- Locate and edit the existing preparation file; do not create a duplicate.
+- Preserve every existing completed, in-progress, and needs-revision state unless the user explicitly changes it.
+- Mark an item completed only when the user explicitly confirms completion.
+- Change a completed item back to incomplete/needs revision only when the user says it needs more work.
+- Add or remove tasks only as requested, or when the user asks to regenerate/reprioritize the plan.
+- If multiple preparation documents could match, ask which one to update.
+
+## 9. Quality gate before saving
+
+Before writing the file, verify:
+
+1. **Personalization:** Does the document reflect the actual candidate, role, stack, and weaknesses, rather than a generic syllabus?
+2. **Evidence:** Are reported facts and recommendations visibly separated? Are claims supported by the correct candidate source?
+3. **Specificity:** Are practice items named and actionable, not vague placeholders?
+4. **Prioritization:** Are the top priorities justified and limited? Does priority not falsely imply frequency?
+5. **Timeline:** Does the schedule fit the real time remaining and daily availability? Are unknowns labelled?
+6. **Completeness:** Are project details grounded in the user's actual resume/context, or clearly left as a fill-in template?
+7. **Markdown:** Is there one H1, clear H2 sections, working task-list syntax, readable tables, and no malformed Markdown?
+8. **No fabrication:** Are dates, round formats, durations, scores, compensation, platforms, questions, and company facts all supported?
+
+Do not save until the document passes these checks.
+
+## 10. Formatting and writing rules
+
+- Use clean GitHub-flavored Markdown: one H1 title, H2 section headings, tables, links, checkboxes, and fenced code blocks with language tags where useful.
+- Keep explanations concise but complete enough to act on. Prefer a compact explanation plus a concrete task over long generic prose.
+- Avoid emojis, decorative badges, filler introductions, repetition, and fake certainty.
+- Do not provide full coding solutions unless requested. Give approaches, hints, complexity, and practice prompts instead.
+- Do not invent URLs. If a direct link cannot be verified, show the platform and exact problem title.
+- The document is a living revision tracker: preserve its progress when the user later asks for edits.
