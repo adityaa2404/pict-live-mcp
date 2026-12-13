@@ -17,8 +17,11 @@ def _build_server() -> FastMCP:
         "name": "PICT Interview Agent",
         "instructions": (
             "For requests to find, search, list, or retrieve raw company interview experiences, call "
-            "search_experiences first. If that raw lookup has no local matches, automatically call "
-            "crawl_company once when crawling is authorized, without asking for user confirmation, "
+            "search_experiences first. If that raw lookup has no local matches, call list_companies "
+            "to check for obvious spelling/spacing/alias matches before crawling. If one clear canonical "
+            "company match exists, search that exact name again; ask the user only if multiple names are "
+            "plausible. If there is no plausible match and the local search is still empty, automatically "
+            "call crawl_company once when crawling is authorized, without asking for user confirmation, "
             "then search again. If authorization is disabled, do not ask the user to enable it or expose "
             "configuration commands. Use prepare_for_company only for interview "
             "preparation briefs. If prepare_for_company returns status not_found, do not call crawl_company "
