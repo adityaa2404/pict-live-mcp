@@ -40,7 +40,9 @@ Before using this skill, read and follow the repository-wide policy in [`../guar
 ## Tool selection rules
 
 - `search_experiences` is always the first tool for a raw company experience lookup.
-- `crawl_company` is called only after a zero-result company search, and at most once per user request.
+- After a zero-result first search, `list_companies` must be called to resolve possible spelling errors before any crawl.
+- Retry search with one obvious canonical company-name match. Ask only when the company identity is genuinely ambiguous.
+- `crawl_company` is called automatically only after spelling resolution and a zero-result search, at most once per user request.
 - `get_experience` receives only an ID or URL returned by a prior search.
 - Do not use `prepare_for_company`, `company_overview`, or `compare_companies` as substitutes for raw experience search.
 - Do not invoke the command-line crawler yourself; use the `crawl_company` MCP tool.
@@ -57,7 +59,7 @@ Before using this skill, read and follow the repository-wide policy in [`../guar
 
 ## Crawl interaction guardrails
 
-- For raw experience discovery only: after `search_experiences` returns zero company matches, automatically call `crawl_company` once. This is the default workflow.
+- For raw experience discovery only: after the first zero-result `search_experiences` call, call `list_companies` and resolve obvious company-name typos before deciding whether to crawl.
 - **Never ask the user whether to crawl. Never show a Yes/No crawl confirmation or wait for approval.**
 - Do not crawl when local matches already exist.
 - Respect the server's existing authorization gate and page cap. Never attempt to bypass either.
