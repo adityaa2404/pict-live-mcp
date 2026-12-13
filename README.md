@@ -291,7 +291,7 @@ The remote MCP Edge Function is the only application path to those RPCs:
 
 Direct RPC calls through the Data API fail for both unauthenticated (`anon`) and signed-in (`authenticated`) callers. The RPCs return sanitized projections; returned interview JSON excludes `comments`. The service-role key bypasses RLS, so it must remain inside the Edge Function environment and must never be sent to a browser, MCP client, repository, or log.
 
-The Python ingestion worker uses its separately managed `DATABASE_URL` credential to write records. The Edge Function does not receive the database password. Supabase Auth currently accepts any valid user session for the MCP endpoint; it does not yet implement a per-user ID allowlist.
+The Python ingestion worker uses its separately managed `DATABASE_URL` credential to write records. The Edge Function does not receive the database password. The MCP gate verifies the JWT and requires Supabase's OAuth `client_id` claim, so a normal email/password or magic-link session token cannot be used to bypass the MCP OAuth consent flow. Any provisioned Supabase user can still authorize a registered MCP client; a separate per-user email/ID allowlist is not implemented.
 
 ## Supabase and GitHub integration
 
@@ -326,10 +326,11 @@ Use this when the Supabase integration is configured to create preview branches 
 
 The repository also contains `.github/workflows/deploy-supabase-staging.yml`. This is an alternative, manually triggered deployment to a GitHub Environment named `supabase-staging`. It:
 
-1. Applies pending Supabase migrations.
-2. Sets `MCP_ALLOWED_ORIGINS` as an Edge Function secret.
-3. Deploys `pict-live-mcp`.
-4. Checks the health route and confirms an unauthenticated MCP request receives HTTP 401.
+1. Pushes the version-controlled Supabase Auth OAuth server configuration.
+2. Applies pending Supabase migrations.
+3. Sets `MCP_ALLOWED_ORIGINS` as an Edge Function secret.
+4. Deploys `pict-live-mcp`.
+5. Checks health, protected-resource metadata, OAuth authorization-server discovery, the consent UI and the unauthenticated OAuth challenge.
 
 Configure these GitHub Environment values before running it:
 
@@ -349,6 +350,7 @@ For local/manual administration, install the [Supabase CLI](https://supabase.com
 ```bash
 supabase login
 supabase link --project-ref <project-ref>
+supabase config push --remote=<project-ref> --yes
 supabase db push --remote
 supabase secrets set "MCP_ALLOWED_ORIGINS=https://your-frontend.example" --remote=<project-ref> --yes
 supabase functions deploy pict-live-mcp --remote=<project-ref> --use-api --yes
@@ -374,17 +376,22 @@ The remote MCP endpoint uses Supabase Auth as its OAuth 2.1 authorization server
 https://<project-ref>.supabase.co/functions/v1/pict-live-mcp/oauth-protected-resource
 ```
 
-Unauthenticated MCP requests receive HTTP 401 with a `WWW-Authenticate` challenge that points MCP clients to this metadata. The client discovers the Supabase authorization server, registers through Dynamic Client Registration when enabled, and runs the Authorization Code + PKCE flow. Supabase issues and refreshes the access tokens. The Edge Function validates the resulting Supabase Auth user token before accepting MCP requests.
+Unauthenticated MCP requests receive HTTP 401 with a `WWW-Authenticate` challenge that points MCP clients to this metadata. The client discovers the Supabase authorization server, registers through Dynamic Client Registration, and runs the Authorization Code + PKCE flow. Supabase issues and refreshes the access tokens. The Edge Function verifies the JWT and requires its OAuth `client_id` claim before accepting MCP requests; ordinary Supabase user-session tokens without that claim are rejected.
 
 After authentication, the Edge Function executes database RPCs with its server-only `service_role` key. The user's token is not forwarded to Postgres. The service-role key is never returned to the browser consent page or MCP client.
 
 #### Configure Supabase Auth once
 
-In **Supabase Dashboard → Authentication → OAuth Server**:
+The OAuth server settings are version-controlled in `supabase/config.toml`:
 
-1. Enable the OAuth 2.1 server.
-2. Enable Dynamic Client Registration so MCP clients such as VS Code can register without a manually configured client ID. Require user approval for client connections.
-3. Set the Authorization Path to `/functions/v1/pict-live-mcp/oauth/consent`.
+```toml
+[auth.oauth_server]
+enabled = true
+authorization_url_path = "/functions/v1/pict-live-mcp/oauth/consent"
+allow_dynamic_registration = true
+```
+
+The staging deployment workflow runs `supabase config push` before deploying the function. After deployment, verify these values under **Supabase Dashboard → Authentication → OAuth Server**: OAuth 2.1 enabled, Dynamic Client Registration enabled, and Authorization Path set to `/functions/v1/pict-live-mcp/oauth/consent`. The consent screen still requires a signed-in user to explicitly approve each client.
 
 In **Authentication → URL Configuration**, the built-in consent page is hosted on the Supabase project domain. Set the Site URL to `https://<project-ref>.supabase.co` if that is not already the configured site URL. Add this exact URL to the Redirect URLs allow-list for the passwordless sign-in callback:
 
@@ -415,7 +422,7 @@ Add the hosted endpoint to `.vscode/mcp.json` (or VS Code's MCP Servers UI):
 
 No bearer token or OAuth client ID is hardcoded in this file. On the first connection, VS Code should receive the 401 challenge, open the browser authorization flow, and keep the resulting OAuth credentials in its own credential storage.
 
-The Supabase gateway JWT check is disabled for this function so that `/health` and OAuth discovery/consent routes can be public. The application itself protects MCP routes and validates the Supabase Auth user token. The CORS middleware allows browser origins listed in `MCP_ALLOWED_ORIGINS`; native clients without an `Origin` header still have to authenticate.
+The Supabase gateway JWT check is disabled for this function so that `/health` and OAuth discovery/consent routes can be public. The `withOAuthProtectedResource` middleware publishes RFC 9728 metadata and adds the `WWW-Authenticate` challenge. The application itself protects MCP routes, verifies Supabase JWT claims, and requires an OAuth `client_id`. The CORS middleware allows browser origins listed in `MCP_ALLOWED_ORIGINS`; native clients without an `Origin` header still have to authenticate.
 
 ### Operational limits in the current implementation
 
