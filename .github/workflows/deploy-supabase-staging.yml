@@ -22,7 +22,7 @@ jobs:
       contents: read
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
       SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
       MCP_ALLOWED_ORIGINS: ${{ vars.MCP_ALLOWED_ORIGINS }}
     steps:
@@ -40,7 +40,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for name in SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_REF; do
+          for name in SUPABASE_ACCESS_TOKEN SUPABASE_DB_URL SUPABASE_PROJECT_REF; do
             if [ -z "${!name}" ]; then
               echo "::error::Missing required GitHub Environment secret/variable: $name"
               exit 1
@@ -50,13 +50,21 @@ jobs:
             echo "::error::SUPABASE_PROJECT_REF must be a 20-character Supabase project ref."
             exit 1
           fi
+          if [[ ! "$SUPABASE_DB_URL" =~ ^postgres(ql)?://.+@[^/]+:5432/postgres$ ]] ||
+             [[ "$SUPABASE_DB_URL" != *".pooler.supabase.com:5432/postgres" ]]; then
+            echo "::error::SUPABASE_DB_URL must be the Supabase shared Session pooler URL using port 5432."
+            exit 1
+          fi
 
       # Auth OAuth settings are configured once in the Supabase Dashboard.
       # Avoid "supabase config push" here: its config-read API requires broad
       # unrelated scopes (including database/config reads) on scoped PATs.
 
+      - name: Preview pending database migrations
+        run: supabase db push --remote="$SUPABASE_DB_URL" --dry-run
+
       - name: Apply reviewed database migrations
-        run: supabase db push --remote="$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PASSWORD" --yes
+        run: supabase db push --remote="$SUPABASE_DB_URL" --yes
 
       - name: Configure the optional Edge Function CORS allowlist
         shell: bash
