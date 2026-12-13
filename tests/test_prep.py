@@ -48,10 +48,13 @@ def test_keyword_misses_fall_back_to_company_and_unknown_is_reported(tmp_path):
         "Cloud Architect AWS", "Cloud Architect", "AWS", ""
     ]
     assert pack["queries_tried"][-1]["hit_count"] == 1
-    assert missing["status"] == "not_found" and missing["closest_companies"] == ["Acme"]
+    assert missing["status"] == "not_found"
     assert missing["experience_count"] == 0
-    assert "No crawl was started" in missing["message"]
+    assert "No candidate-reported interview experiences" in missing["message"]
+    assert "closest_companies" not in missing
+    assert "queries_tried" not in missing
     assert "next_step" not in missing
+    assert "crawl" not in missing["message"].casefold()
 
 
 def test_experiences_and_questions_are_capped(tmp_path):
