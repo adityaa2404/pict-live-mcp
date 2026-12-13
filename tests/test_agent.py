@@ -118,14 +118,12 @@ async def test_crawl_company_reuses_cli_pipeline_and_honors_page_cap(monkeypatch
     import pict_mcp.server as server_module
     import pict_mcp.cli as cli_module
 
-    monkeypatch.setenv("PICT_CRAWL_AUTHORIZED", "true")
+    monkeypatch.delenv("PICT_CRAWL_AUTHORIZED", raising=False)
     monkeypatch.setattr(
         server_module, "settings",
         SimpleNamespace(agent_crawl_max_pages=7),
     )
     calls = []
-
-    monkeypatch.delenv("PICT_CRAWL_AUTHORIZED", raising=False)
 
     async def fake_run_crawl(max_pages, company=None, *, require_authorization=True):
         calls.append({
