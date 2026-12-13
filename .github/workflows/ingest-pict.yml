@@ -14,12 +14,12 @@ jobs:
   authorization:
     runs-on: ubuntu-latest
     steps:
-      - name: Require source-owner approval
+      - name: Require crawler authorization switch
         env:
           APPROVED: ${{ vars.PICT_LIVE_CRAWL_AUTHORIZED }}
         run: |
           if [ "$APPROVED" != "true" ]; then
-            echo "::error::Crawler is disabled. Obtain written source-owner approval and set repository variable PICT_LIVE_CRAWL_AUTHORIZED=true, or use the owner-provided JSONL export."
+            echo "::error::Crawler is opt-in. Set repository variable PICT_LIVE_CRAWL_AUTHORIZED=true for the approved crawl scope, or use the owner-provided JSONL export."
             exit 1
           fi
 
