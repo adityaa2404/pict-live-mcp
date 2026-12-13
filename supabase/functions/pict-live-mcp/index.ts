@@ -2,9 +2,11 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { createClient } from '@supabase/supabase-js';
+import { withOAuthProtectedResource } from '@supabase/server';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { registerPictTools } from './tools.ts';
+import { renderOAuthConsentPage } from './oauth-consent.ts';
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL');
 
@@ -63,7 +65,7 @@ if (!supabaseUrl || !supabaseAnonKey || !supabaseServiceRoleKey) {
 
 type AppEnv = { Variables: { userId: string } };
 
-const app = new Hono<AppEnv>();
+const app = new Hono<AppEnv>().basePath('/pict-live-mcp');
 app.use('*', cors({
   origin: (origin) => !origin ? '' : (allowedOrigins.has(origin) ? origin : ''),
   allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
@@ -71,7 +73,15 @@ app.use('*', cors({
   exposeHeaders: ['mcp-session-id', 'mcp-protocol-version'],
   maxAge: 600,
 }));
-app.get('/health', (c) => c.json({ status: 'ok', service: 'pict-live-mcp', transport: 'streamable-http', authentication: 'supabase-jwt' }));
+// Supabase Auth redirects OAuth authorization requests to this login/consent page.
+// It deliberately uses only the public publishable key; the service-role key stays server-side.
+app.get('/oauth/consent', () => renderOAuthConsentPage(supabaseUrl!, supabaseAnonKey!));
+app.get('/health', (c) => c.json({
+  status: 'ok',
+  service: 'pict-live-mcp',
+  transport: 'streamable-http',
+  authentication: 'supabase-oauth-2.1',
+}));
 
 app.use('*', async (c, next) => {
   const authorization = c.req.header('authorization') ?? '';
@@ -113,4 +123,5 @@ app.all('*', async (c) => {
     return c.json({ error: 'MCP request failed. Check tool parameters and retry.' }, 500);
   }
 });
-Deno.serve(app.fetch);
+// Publishes RFC 9728 resource metadata and adds WWW-Authenticate to auth failures.
+Deno.serve(withOAuthProtectedResource(app.fetch));
