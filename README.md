@@ -345,7 +345,7 @@ Configure these GitHub Environment values before running it:
 | Variable | `SUPABASE_PROJECT_REF` | 20-character Supabase project ref |
 | Variable (optional) | `MCP_ALLOWED_ORIGINS` | Exact allowed browser origins; omit for origin-less native/server-to-server clients |
 
-After this workflow file is available on the repository's default branch, run it from **GitHub → Actions → Deploy Supabase Staging → Run workflow**, selecting the feature branch as the ref. GitHub does not offer `workflow_dispatch` for a workflow file that exists only on a non-default branch. This manual workflow is not required when the Supabase GitHub integration is already deploying that same target.
+For branch-only staging, create and push an explicit tag matching `staging-deploy-*` from the reviewed feature-branch commit. This triggers only the staging deployment workflow; ordinary feature-branch pushes do not deploy. The **Run workflow** button becomes available after the workflow is merged into the default branch. Do not use both this manual workflow and the Supabase GitHub integration to deploy the same target/commit.
 
 ### Manual CLI commands
 
