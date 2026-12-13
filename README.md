@@ -328,7 +328,7 @@ Use this when the Supabase integration is configured to create preview branches 
 
 **Path B — Manual staging workflow**
 
-The repository also contains `.github/workflows/deploy-supabase-staging.yml`. This is an alternative, manually triggered deployment to a GitHub Environment named `supabase-staging`. It:
+The repository also contains `.github/workflows/deploy-supabase-staging.yml`. This is an alternative staging deployment to the GitHub Environment named `pl-mcp`. It:
 
 1. Pushes the version-controlled Supabase Auth OAuth server configuration.
 2. Applies pending Supabase migrations.
