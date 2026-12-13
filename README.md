@@ -1,292 +1,429 @@
 # PICT Live MCP
 
-A source-grounded interview intelligence service for PICT Live. The repository separates **Python batch ingestion** from the **remotely hosted MCP runtime**.
+A source-grounded MCP service for searching and preparing from **PICT Live interview experiences**. It stores parsed interview records in SQLite or Supabase Postgres and exposes read-only tools to MCP clients.
 
-- Python supports authorized Crawl4AI ingestion and validates owner-provided JSONL exports; a documented API or signed webhook can provide incremental updates later.
-- Supabase PostgreSQL stores normalized interview records, content hashes, ingestion run metadata and the full-text search index.
-- Crawl4AI is an authorized ingestion adapter for the approved source. It remains opt-in and is run manually or on an explicitly configured schedule.
-- A Deno Edge Function exposes seven MCP tools over Streamable HTTP.
-- MCP clients perform the final natural-language synthesis from returned evidence.
+The repository contains two separate runtimes:
 
-The online MCP path never crawls PICT Live. A user search reads Supabase only.
+- **Python ingestion and local MCP:** discovers and parses PICT Live interview pages, imports JSONL exports, and provides a local FastMCP server.
+- **Supabase Edge MCP:** serves the records already stored in Postgres through a stateless Streamable HTTP MCP endpoint. It does not crawl the website or call an LLM.
+
+The current data model covers interview-experience pages under `/single/<slug>`. It does not model placement statistics, placement-year tables, job listings, feeds, or standalone company profiles.
+
+## Project status
+
+The repository includes a Supabase migration, a Deno Edge Function, Python ingestion code, and GitHub Actions workflows.
+
+The CI workflow validates the migration against a temporary PostgreSQL 17 service, runs the Python tests and type-checks the Deno function. A successful CI run does **not** prove that a linked Supabase project has applied the migration, that the Edge Function is deployed, that production data has been imported, or that a complete MCP client session has been tested against the hosted endpoint.
+
+The Supabase project is connected to this GitHub repository. The exact automatic-branching and production-deployment options are configured in the Supabase Dashboard, not recorded in this repository; see [Supabase GitHub integration](https://supabase.com/docs/guides/deployment/branching/github-integration).
 
 ## Architecture
 
 ```text
-               APPROVED DATA SOURCE
-       Owner export / documented API / authorized crawl
-                           |
-                           v
-                 Python ingestion layer
-     Crawl4AI or JSONL -> Pydantic validation -> redaction
-                           |
-                           v
-                    Supabase Postgres
-          interviews + pages + crawl_runs + FTS
-                           ^
-                           |
-             read-only bounded database RPCs
-                           ^
-                           |
-              Deno Streamable HTTP MCP
-                           ^
-                           |
-                   MCP clients / agents
+                         PICT Live
+                            |
+             sitemap / companies / single pages
+                            |
+                            v
+                  Python ingestion runtime
+                Crawl4AI + HTML parser
+                            |
+                Interview validation/model
+                            |
+                   SQLite or Postgres
+                            |
+              Supabase Postgres tables/RPCs
+                            |
+                            v
+                Deno Supabase Edge Function
+              MCP Streamable HTTP transport
+                            |
+                            v
+                      MCP clients
+
+  Alternative import path:
+  Owner-provided JSONL export -> Pydantic validation -> same store
 ```
 
-One full ingestion **run** is a batch job, not one HTTP request. The job makes the requests needed to discover and fetch all eligible pages. After the data is stored, MCP calls do not access PICT Live.
+Ingestion and MCP serving are separate operations. The crawler/importer writes records to the configured store. The remote Edge Function only reads stored records through Postgres RPCs.
 
-## Current supported dataset
-
-The current `Interview` schema represents PICT Live interview experiences in the `/single/<slug>` shape. Ingestion supports owner-provided JSONL exports and the authorized Crawl4AI adapter. The crawler remains disabled by default so each run is an explicit operational action.
-
-Placement-year tables, feed-specific records and standalone company-page metadata are not yet separate datasets. Add them as distinct domain models, tables and validators rather than mixing them into interview records.
-
-Candidate profile fields such as email and CGPA are intentionally not extracted.
-
-## Repository layout
+## Repository structure
 
 ```text
 src/pict_mcp/
-  crawler.py                 # Crawl4AI lifecycle, pacing, retries
-  discovery.py               # Sitemap and company-directory discovery
-  parser.py                  # PICT article -> Interview
-  parser_helpers.py
-  ingest.py                  # Fetch, parse, persist each page
-  cli.py                     # Batch ingestion entry point
-  models.py                  # Pydantic domain models
-  store.py                   # SQLite store + backend factory
-  store_core.py              # SQLite schema and writes
-  store_queries.py            # SQLite queries
-  store_postgres.py           # Supabase Postgres ingestion adapter
-  store_utils.py
-  seen.py                    # SQLite, Postgres and optional Redis seen-state
-  analytics.py
-  prep.py                     # Existing Python evidence-pack implementation
-  server.py                   # Local Python FastMCP server
+  config.py              Environment-based application settings
+  crawler.py             Crawl4AI browser lifecycle, host checks and pacing
+  discovery.py            Sitemap and company-directory discovery
+  parser.py               HTML-to-Interview parser
+  parser_helpers.py       Article metadata parsing helpers
+  models.py               Pydantic interview and round models
+  ingest.py               Fetch, parse and persist discovered pages
+  ingest_export.py        JSONL validation, redaction and import
+  cli.py                  Crawl, import and status commands
+  store.py                SQLite/Postgres store selection
+  store_core.py           SQLite persistence
+  store_queries.py        SQLite read queries
+  store_postgres.py       PostgreSQL persistence and queries
+  seen.py                 SQLite/Postgres/optional Redis crawl state
+  analytics.py            Company overview and comparison logic
+  prep.py                 Deterministic company evidence-pack builder
+  server.py               Local Python FastMCP server
 
 supabase/
   config.toml
   migrations/
-  functions/pict-live-mcp/
-    deno.json
-    index.ts                  # Deno Edge Function + Streamable HTTP
-    tools.ts                  # Port of the seven MCP tools
+    20261210000100_pict_interviews.sql
+  functions/
+    pict-live-mcp/
+      deno.json
+      index.ts             Edge Function, auth and HTTP transport
+      tools.ts             Seven remote MCP tools
 
-tests/
-.github/workflows/ci.yml
-.github/workflows/ingest-pict.yml
+tests/                     Python and Postgres smoke tests
+.github/workflows/
+  ci.yml                   Python/Postgres tests and Deno type-check
+  ingest-pict.yml          Manual ingestion workflow
+  deploy-supabase-staging.yml
+                           Optional manual staging deployment
 .env.example
 pyproject.toml
 requirements.txt
 ```
 
-## Data model
+## Supported interview record
 
-The Supabase migration creates `pages` and `interviews` tables. Page state records canonical URL, crawl status, content hash, failure count, last error and crawl timestamps. Interview records store the source URL, company, role, batch, branch, interview date, publication date and the complete structured interview JSON.
+The Pydantic `Interview` model contains:
 
-A generated `tsvector` column indexes company, role and the extracted JSON record. GIN indexes support full-text lookup; `pg_trgm` supports fuzzy company-name matching. Read-only RPCs provide search, company listing, company records, company counts and data status.
+| Field | Description |
+|---|---|
+| `id` | Record identifier |
+| `source_url` | Source interview page URL |
+| `company` | Company name |
+| `role`, `location` | Role and location, when parsed |
+| `date`, `published_at` | Interview and publication dates, when available |
+| `batch`, `branch`, `mode` | Candidate/interview metadata, when available |
+| `rounds` | Round number, name, duration, description and questions |
+| `technologies` | Technology/skill strings found by the parser |
+| `questions`, `tips` | Extracted questions and tips |
+| `reads` | Read count, when present |
 
-## Storage backends
+Not every source page contains every field. Missing information remains absent; the parser does not infer it.
 
-The Python crawler supports two storage modes:
+The parser does not collect author/byline names. The current model does not define candidate email or CGPA fields. Comment content is not part of the public remote data: the JSONL importer drops incoming `comments`, and the Postgres read RPCs remove the `comments` key from returned payloads.
 
-| Mode | Configuration | Use |
-|---|---|---|
-| SQLite | `DATABASE_URL` unset | Local development and tests |
-| Supabase Postgres | `DATABASE_URL` set | Shared ingestion database |
+## Requirements
 
-The `PostgresStore` adapter implements idempotent interview upserts, content-hash tracking, page state and ingestion-run audit metrics. PostgreSQL is the production source of truth; SQLite remains useful for local development. Failed and rejected crawl records use exponential retry backoff capped at seven days.
+- Python 3.11 or later.
+- Supabase CLI for database and Edge Function operations.
+- Deno 2 for local Edge Function checks.
+- Docker for running the local Supabase stack.
 
-The database connection string is used only by the Python ingestion worker and the optional local Python FastMCP server. Use the Supabase **Session Pooler** connection string for IPv4-only runners such as GitHub Actions. Keep the database password in a local `.env` file or GitHub Actions secret; never commit it.
+## Local Python setup
 
-### Install Python dependencies
+Create and activate a virtual environment:
 
 ```bash
-pip install -r requirements.txt
-pip install -e ".[dev]"
+python -m venv .venv
+```
+
+Windows PowerShell:
+
+```powershell
+.venv\Scripts\Activate.ps1
+```
+
+macOS/Linux:
+
+```bash
+source .venv/bin/activate
+```
+
+Install the project, test dependencies and Postgres driver:
+
+```bash
+python -m pip install --upgrade pip
+pip install -e ".[dev,postgres]"
 crawl4ai-setup
 ```
 
-For Postgres ingestion:
+Optional extras:
 
 ```bash
-pip install -e ".[postgres]"
+pip install -e ".[redis]"   # Redis crawl-state mirror
+pip install -e ".[agent]"   # Retained LangGraph experiment
 ```
 
-The retained LangGraph experiment is optional:
+The optional LangGraph extra is not required by the normal ingestion commands, local FastMCP tools, or the Deno Edge Function.
 
-```bash
-pip install -e ".[agent]"
-```
+## Configuration
 
-LangGraph and LangChain are not required by the active Deno MCP runtime or the core crawler installation.
+Copy `.env.example` to `.env` and set only the values needed for the selected workflow. Do not commit `.env`, database passwords, access tokens, or Supabase secrets.
 
-## Configure and run Python ingestion
+| Variable | Default | Purpose |
+|---|---|---|
+| `PICT_BASE_URL` | `https://www.pict.live` | Crawl target |
+| `DB_PATH` | `data/pict.sqlite` | SQLite database path |
+| `DATABASE_URL` | Unset | When set, Python uses PostgreSQL instead of SQLite |
+| `CRAWL_USER_AGENT` | Project user agent | Browser crawler user agent |
+| `CRAWL_CONCURRENCY` | `2` | Maximum concurrent page fetches |
+| `CRAWL_MIN_DELAY_SECONDS` | `0.5` | Minimum delay between fetch starts |
+| `CRAWL_TIMEOUT_MS` | `30000` | Page timeout |
+| `REVISIT_HOURS` | `24` | Revisit interval for successfully parsed pages |
+| `PICT_CRAWL_AUTHORIZED` | Unset/false | Must be `true` before a Python crawl command runs |
+| `REDIS_URL` | Unset | Optional Redis mirror for crawl seen-state |
+| `MCP_TRANSPORT` | `stdio` | Local Python FastMCP transport |
+| `MCP_AUTH_TOKEN` | Unset | Static token for the optional local HTTP FastMCP mode |
+| `HOST`, `PORT` | `127.0.0.1`, `8000` | Local HTTP bind address and port |
 
-Copy `.env.example` to `.env`. For local SQLite, leave `DATABASE_URL` unset.
+`REDIS_URL` is used for crawl seen-state. It is not the remote MCP search database or a replacement for Postgres.
 
-For Supabase Postgres, set:
+### Select a storage backend
+
+**SQLite (default):**
+
+Leave `DATABASE_URL` unset. The Python tools and ingestion commands use `DB_PATH`.
+
+**Supabase Postgres:**
+
+Set `DATABASE_URL` to a Postgres connection string for the Supabase project. The Python ingestion process connects directly to Postgres using this credential. For GitHub-hosted runners, use the Session Pooler connection string when the runner cannot use the direct IPv6 endpoint. Keep this credential in a secret store.
 
 ```env
-DATABASE_URL=postgresql://postgres.<project-ref>:<password>@<session-pooler-host>:5432/postgres
+DATABASE_URL=postgresql://postgres.<project-ref>:<password>@<pooler-host>:5432/postgres
 ```
 
-Use the exact connection string from Supabase Dashboard → Connect → Session Pooler. URL-encode special characters in the password.
+URL-encode special characters in the password. Never put this connection string in frontend code or Edge Function secrets.
 
-For the authorized crawler, set `PICT_CRAWL_AUTHORIZED=true` in the worker environment and run:
+## Ingestion
 
-    python -m pict_mcp.cli crawl --max 5000
-    python -m pict_mcp.cli stats
+### Crawl PICT Live
 
-For a source-owner-provided export (one Interview-shaped JSON object per line), use:
+The repository owner has confirmed permission for the crawler. Crawling is still an explicit, opt-in operation; it is not started by an MCP search request and no scheduled crawler is configured in this repository.
 
-    python -m pict_mcp.cli import-jsonl ./approved-export.jsonl
-    python -m pict_mcp.cli stats
+Set the following in the worker environment or local `.env`:
 
-The GitHub Actions crawler is manual-only. Add repository variable `PICT_LIVE_CRAWL_AUTHORIZED=true`, add the Postgres connection string as secret `DATABASE_URL`, then run **Actions → Ingest PICT Live → Run workflow**.
+```env
+PICT_CRAWL_AUTHORIZED=true
+```
 
-The importer validates each row with the Interview model, removes comments, redacts email and Indian phone patterns, and upserts each record independently. Re-running the same export is safe. Malformed records are reported by line number without echoing their content, and the command exits non-zero if any rows fail.
+Then run:
 
-The online MCP tools never start ingestion. Each imported record is committed independently, so interrupted JSONL imports can be safely rerun. A row-level failure is recorded in the command result and causes a non-zero process exit.
-### Source authorization
+```bash
+python -m pict_mcp.cli crawl --max 5000
+python -m pict_mcp.cli stats
+```
 
-The project owner confirms that source-owner permission has been obtained for the crawler. Keep crawling within the granted scope and the agreed request policy. The crawler remains disabled by default: the manual GitHub Actions workflow requires repository variable `PICT_LIVE_CRAWL_AUTHORIZED=true`, and the Python CLI independently requires `PICT_CRAWL_AUTHORIZED=true`. No scheduled run is enabled by default.
+To crawl one company:
 
-## Supabase setup
+```bash
+python -m pict_mcp.cli crawl-company "Company Name"
+```
 
-### Prerequisites
+The crawler implementation:
 
-- A Supabase project.
-- Supabase CLI.
-- Deno 2.
-- Docker or a compatible runtime for local Supabase development.
-- Node.js 20+ for the Supabase CLI.
+- Uses Crawl4AI with a headless Chromium browser.
+- Starts discovery from `sitemap.xml` and the `/companies` directory.
+- Follows same-host links to `/single/` interview pages.
+- Checks `robots.txt` through Crawl4AI's `check_robots_txt` option.
+- Applies a configurable concurrency limit, minimum request delay, page timeout and retry attempts.
+- Stores page status and content hashes so later runs can skip recently checked pages and revisit changed/eligible pages.
 
-Authenticate and link the repository:
+The discovery/parser logic is specific to the current PICT Live page structure. It should be rechecked when that site changes.
+
+### Import a JSONL export
+
+The alternative import path accepts one JSON object per line. Each object must validate against the `Interview` model.
+
+```bash
+python -m pict_mcp.cli import-jsonl ./approved-export.jsonl
+python -m pict_mcp.cli stats
+```
+
+The importer:
+
+- Validates each line with Pydantic.
+- Drops the `comments` field.
+- Applies regex-based redaction for email addresses and Indian mobile-number patterns in string values.
+- Limits an individual JSONL line to 2 MB.
+- Commits records independently so an interrupted import can be rerun.
+- Reports validation failures by line number without printing the record contents, and exits non-zero when rows fail.
+
+The redaction is best-effort pattern matching, not a complete PII detection or anonymization system.
+
+### GitHub Actions ingestion
+
+`.github/workflows/ingest-pict.yml` is triggered manually with `workflow_dispatch`. It is not scheduled.
+
+To use it, configure:
+
+- Repository variable `PICT_LIVE_CRAWL_AUTHORIZED=true`.
+- Repository secret `DATABASE_URL` with the Postgres connection string.
+
+The workflow checks the authorization variable, installs Python/Postgres/Crawl4AI dependencies, and runs `python -m pict_mcp.cli crawl --max 5000`. The worker sets concurrency to 1, request delay to 1 second, and revisit interval to 720 hours for that run. The Python CLI independently checks `PICT_CRAWL_AUTHORIZED=true`.
+
+## Supabase database
+
+The migration in `supabase/migrations/` creates:
+
+- `public.pages`: canonical URL, parse status, content hash, failure count, last error and timestamps.
+- `public.interviews`: normalized company/role/date fields and the structured interview JSON.
+- `public.crawl_runs`: ingestion run status, timestamps and summary counters.
+
+The migration adds a generated PostgreSQL full-text search vector and GIN indexes, plus `pg_trgm` support and a company-name index for fuzzy matching.
+
+### Database access model
+
+The migration enables Row Level Security and revokes direct table access to `anon` and `authenticated`. It grants those roles execution of specific bounded read RPCs, including search, company listing, company lookup, experience lookup and data status. The RPCs return sanitized projections; returned interview JSON excludes `comments`.
+
+**Important access distinction:** the SQL migration grants these read RPCs to the Supabase `anon` role as well as `authenticated`. Therefore the dataset exposed by those RPCs is publicly readable to clients that have the project's publishable/anon key. The remote MCP Edge Function has an additional Supabase Auth user-token check, but that check does not make the underlying `anon`-granted RPCs private. Do not use this access model for private interview data without changing the grants and re-testing access.
+
+The Python ingestion worker uses `DATABASE_URL` to write records. The remote MCP function uses the Supabase publishable/anon key together with the caller's access token; it does not receive the database password or service-role key.
+
+## Supabase and GitHub integration
+
+The `supabase/` directory is at the repository root. In the Supabase GitHub integration, the repository **Working directory** should therefore be `.`.
+
+The GitHub integration and the repository's GitHub Actions workflows are separate deployment mechanisms:
+
+- Supabase watches repository commits, branches and pull requests after the integration is enabled.
+- If **Automatic branching** is enabled, GitHub branches can be paired with Supabase preview branches. The preview database is built from committed migrations; production database contents are not copied into a preview branch.
+- If **Deploy to production** is enabled, pushes/merges to the configured production branch can apply migrations and deploy Edge Functions declared in `supabase/config.toml`.
+- These switches are controlled in the Supabase Dashboard. Their state cannot be determined from this repository alone.
+
+See the [Supabase GitHub integration guide](https://supabase.com/docs/guides/deployment/branching/github-integration) for the integration behavior and setup options.
+
+### Edge Function secret required by this code
+
+The Deno function requires `MCP_ALLOWED_ORIGINS` at startup. Set it as a Supabase Edge Function secret for each project/branch where the function is deployed. Use comma-separated exact origins, with no path or trailing slash:
+
+```bash
+supabase secrets set "MCP_ALLOWED_ORIGINS=https://your-frontend.example" --remote=<project-ref> --yes
+```
+
+The code rejects an empty or malformed allowlist. The Supabase project URL and publishable/anon key are provided by the Supabase Edge Function environment.
+
+### Choose one deployment path per target
+
+**Path A — Supabase GitHub integration**
+
+Use this when the Supabase integration is configured to create preview branches and/or deploy to the production branch. Commit migrations and Edge Function source under `supabase/`; Supabase runs its branching/deployment workflow according to the Dashboard options. Do not also run the manual deployment workflow against the same project/branch for the same commit.
+
+**Path B — Manual staging workflow**
+
+The repository also contains `.github/workflows/deploy-supabase-staging.yml`. This is an alternative, manually triggered deployment to a GitHub Environment named `supabase-staging`. It:
+
+1. Applies pending Supabase migrations.
+2. Sets `MCP_ALLOWED_ORIGINS` as an Edge Function secret.
+3. Deploys `pict-live-mcp`.
+4. Checks the health route and confirms an unauthenticated MCP request receives HTTP 401.
+
+Configure these GitHub Environment values before running it:
+
+| Type | Name | Purpose |
+|---|---|---|
+| Secret | `SUPABASE_ACCESS_TOKEN` | Supabase personal access token |
+| Secret | `SUPABASE_DB_PASSWORD` | Database password for the target project |
+| Variable | `SUPABASE_PROJECT_REF` | 20-character Supabase project ref |
+| Variable | `MCP_ALLOWED_ORIGINS` | Exact allowed browser origins |
+
+Run it from **GitHub → Actions → Deploy Supabase Staging → Run workflow**, selecting the feature branch. This manual workflow is not required when the Supabase GitHub integration is already deploying that same target.
+
+### Manual CLI commands
+
+For local/manual administration, install the [Supabase CLI](https://supabase.com/docs/guides/cli) and authenticate:
 
 ```bash
 supabase login
-supabase link --project-ref <your-project-ref>
-```
-
-Apply the schema:
-
-```bash
+supabase link --project-ref <project-ref>
 supabase db push --remote
+supabase secrets set "MCP_ALLOWED_ORIGINS=https://your-frontend.example" --remote=<project-ref> --yes
+supabase functions deploy pict-live-mcp --remote=<project-ref> --use-api --yes
 ```
 
-For local development:
+Review the target project and migration diff before applying migrations to a hosted database. Supabase CLI's `--remote` target syntax is documented in the [CLI reference](https://supabase.com/docs/reference/cli/supabase-db-remote).
 
-```bash
-supabase start
-supabase db reset
-```
+## Remote MCP endpoint
 
-The migration enables RLS and denies direct table access to `anon` and `authenticated`. Only bounded, read-only `SECURITY DEFINER` RPCs expose sanitized projections using a fixed `search_path`; client roles cannot query `pages`, `interviews` or `crawl_runs` directly. The Python ingestion connection writes directly using the database credentials.
-
-### Run the Edge Function locally
-
-```bash
-supabase functions serve pict-live-mcp
-```
-
-Local MCP endpoint:
-
-```text
-http://localhost:54321/functions/v1/pict-live-mcp
-```
-
-The function expects the Supabase project URL and anon/publishable key in its Edge Function environment. Supabase supplies project values to hosted functions; check the local function environment when running the local stack.
-
-### Deploy to staging
-
-Create a GitHub Environment named `supabase-staging`. Add these environment secrets:
-
-- `SUPABASE_ACCESS_TOKEN`: a Supabase personal access token with permission to deploy to the staging project.
-- `SUPABASE_DB_PASSWORD`: the database password for that project.
-
-Add these environment variables:
-
-- `SUPABASE_PROJECT_REF`: the exact project ref for the staging project.
-- `MCP_ALLOWED_ORIGINS`: comma-separated exact browser origins, for example `https://app.example.com,https://preview.example.com`. Do not include paths or trailing slashes. At least one trusted browser origin must be configured for the function to start. Native MCP clients that omit the `Origin` header are not subject to the browser CORS allowlist.
-
-Then run **Actions → Deploy Supabase Staging → Run workflow** from this feature branch. The workflow applies pending migrations, sets the CORS allowlist secret, deploys the Edge Function, and checks its public health route and unauthenticated-request rejection. It is manual-only and targets the `supabase-staging` environment.
-
-For a local/manual deployment instead:
-
-```bash
-supabase login
-supabase link --project-ref <staging-project-ref>
-supabase db push --remote
-supabase secrets set MCP_ALLOWED_ORIGINS="https://app.example.com,https://preview.example.com" --remote=<staging-project-ref> --yes
-supabase functions deploy pict-live-mcp --remote=<staging-project-ref> --yes
-```
-
-Deployed endpoint:
+After the Edge Function is deployed, its HTTP endpoint is:
 
 ```text
 https://<project-ref>.supabase.co/functions/v1/pict-live-mcp
 ```
 
-The function uses the official MCP TypeScript SDK and a stateless Streamable HTTP transport. It creates a server and transport per request, avoiding in-memory sessions across Edge Function invocations.
+The function uses the MCP TypeScript SDK and a stateless Streamable HTTP transport. It creates the MCP server and transport for each request; it does not rely on in-memory MCP sessions.
 
-**Authentication is required.** Clients must sign in through Supabase Auth and send the short-lived access token as `Authorization: Bearer <access_token>`. The Edge Function verifies it with Supabase Auth on each request and forwards the same JWT to Postgres RPCs. The anon/publishable key identifies the project; it is not a user credential. Never put the service-role key or database password in Edge Function configuration.
+### Authentication
 
-## Authentication and operational controls
+The Supabase gateway JWT check is disabled for this function so that `/health` can be public. The application itself protects the MCP routes:
 
-Create or invite users through Supabase Auth, or configure a supported sign-in provider. Keep public signups disabled unless they are an intentional product requirement. Clients must obtain a Supabase Auth session and present its access token. `MCP_ALLOWED_ORIGINS` is mandatory at function startup; an empty or malformed allowlist now fails closed instead of permitting every browser origin. The function applies a process-local per-user throttle and request-size cap as defense in depth. Process-local limits are not distributed across Edge isolates; configure gateway-level rate limiting for production. Health checks are unauthenticated and disclose no database details.
+1. The request must include `Authorization: Bearer <supabase-access-token>`.
+2. The function validates the token with `supabase.auth.getUser(token)`.
+3. The same user token is forwarded to the Postgres RPC calls.
 
-## MCP tools
+A Supabase Auth user/session is required for the remote MCP endpoint. This is Supabase Auth JWT validation; this implementation is **not a general MCP OAuth 2.1 authorization server**.
 
-The Deno server ports the existing seven tools:
+The CORS middleware allows browser origins listed in `MCP_ALLOWED_ORIGINS`. Requests without an `Origin` header are not browser CORS requests; they must still pass the MCP route's bearer-token check.
 
-| Tool | Purpose |
+### Operational limits in the current implementation
+
+- The per-user throttle is 60 requests per 60-second window in a function process. It is in-memory and is not a distributed rate limiter across Edge Function instances.
+- The 256 KiB request check uses the declared `Content-Length` header. It is not a streaming body-size enforcement mechanism for requests that omit that header.
+- Email/mobile redaction is regex-based and best effort.
+- The database read RPCs are public to `anon` as described above.
+- The function has not been validated with a full external MCP client interoperability test in a deployed Supabase project.
+
+## Remote MCP tools
+
+The Edge Function exposes these seven tools:
+
+| Tool | What it does |
 |---|---|
-| `search_experiences` | Full-text search with company, role-family and batch filters |
-| `get_experience` | Retrieve a complete record by ID or URL |
-| `list_companies` | List companies and stored experience counts |
-| `company_overview` | Aggregate up to the 50 most recent company experiences |
-| `compare_companies` | Compare company interview patterns |
-| `data_status` | Report stored record count, page statuses and last crawl time |
-| `prepare_for_company` | Build a deterministic, source-linked evidence pack |
+| `search_experiences` | Full-text search with optional company, role-family and batch filters; result limit 1–50 |
+| `get_experience` | Fetch one stored record by ID or canonical source URL |
+| `list_companies` | List stored companies and experience counts |
+| `company_overview` | Summarize up to the 50 most recent stored records for a company; optional topic filter |
+| `compare_companies` | Compare two companies using their stored recent interview records |
+| `data_status` | Return record count, page statuses and latest successful ingestion timestamp |
+| `prepare_for_company` | Build a source-linked evidence pack from up to eight stored experiences |
 
-PostgreSQL `websearch_to_tsquery` provides web-style boolean syntax and English stemming; `ts_rank_cd` ranks matches; `pg_trgm` supports fuzzy company-name matching. Search is bounded to 50 results and preparation to eight experiences. Company overview and comparison use up to the 50 most recent experiences.
+These tools query the Supabase database. They do not fetch live pages, run the crawler, or call an LLM. The MCP client/host is responsible for any final natural-language synthesis from the returned evidence.
 
-The Deno tools do not call an LLM or access the PICT website. Public payloads omit free-text comments, which the ingestion parser no longer collects.
+## Local Python MCP server
 
-## Local Python FastMCP server
-
-The Python FastMCP server remains available for local development. It uses SQLite by default, or the same Supabase Postgres backend when `DATABASE_URL` is configured:
+Run the Python FastMCP server:
 
 ```bash
 python -m pict_mcp.server
 ```
 
-It is not the deployed Supabase endpoint. The Deno Edge Function is the remote MCP entry point.
+It uses SQLite by default or Supabase Postgres when `DATABASE_URL` is set. The default transport is `stdio`, intended for a local MCP client. The optional HTTP transport is configured with `MCP_TRANSPORT=http`; when exposing it beyond loopback, configure `MCP_AUTH_TOKEN` and use TLS at the hosting layer.
 
-## Tests and validation
+The local Python server reads the configured store. Its tools do not start crawling or call an LLM.
 
-Run Python tests:
+## Tests
+
+Run the Python test suite:
 
 ```bash
 pytest -q
 ```
 
-CI also type-checks the Deno Edge Function with `deno check`.
+The GitHub Actions CI workflow performs the following checks:
 
-The current tests are offline. A green CI run does not prove that a remote Supabase project has been linked, that its migration has been applied, that a live PICT crawl succeeded, or that an external MCP client has completed an end-to-end session. Those deployment checks must be run against the configured project.
+1. Starts a temporary PostgreSQL 17 service.
+2. Creates the Supabase-style `anon` and `authenticated` roles used by the migration.
+3. Applies the checked-in SQL migration.
+4. Runs SQL smoke tests for direct table permissions and read RPC access.
+5. Runs Python unit and Postgres integration tests.
+6. Runs `deno check` for the Edge Function.
 
-## Next scope extension
+CI does not deploy to your Supabase project, import production records, test a live crawl, configure Supabase Auth users/providers, or prove full remote MCP client compatibility.
 
-The active parser currently handles interview experiences. Placement-year statistics should be modeled as separate data (for example, academic year, company, branch-wise offers and package data), with their own parser, database migration and MCP tools. Do not store placement statistics as fake interview experiences.
+## Known scope boundaries
 
-## Design principles
-
-1. Ingestion and serving are separate workloads.
-2. Python owns browser-based crawling and parsing.
-3. Supabase Postgres is the shared source of truth.
-4. The Deno MCP runtime is read-only and stateless.
-5. Search and evidence construction are deterministic.
-6. Every interview claim should remain attributable to its source URL.
-7. Missing information is reported as missing, not fabricated.
+- Only PICT Live `/single/*` interview-experience records are modeled.
+- Placement statistics, placement-year tables, feeds, job listings and company profiles are not separate supported datasets.
+- The HTML parser depends on the current PICT Live page structure.
+- The JSONL importer requires records that match the current `Interview` schema.
+- There is no documented source API or webhook adapter in this repository.
+- The remote MCP runtime is read-only; ingestion is performed separately by Python.
+- There is no general MCP OAuth 2.1 authorization server or distributed rate limiter in the current implementation.
