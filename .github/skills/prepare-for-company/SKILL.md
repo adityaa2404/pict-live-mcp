@@ -16,6 +16,12 @@ Use this skill only when a user asks to prepare for a company interview, create 
 3. Write the brief in a useful order: evidence coverage, observed rounds, recurring question themes, technologies, preparation priorities, and source links.
 4. Distinguish repeated patterns from one-off reports. Use `technology_frequency` as a count of distinct experiences, not raw mentions. Do not describe a question as frequently asked unless the evidence supports that claim.
 5. Attach source URLs to the claims they support. The evidence is candidate-reported experience, not an official company interview plan or a guarantee of future questions.
+6. After presenting the complete preparation brief, ask the user exactly once:
+   **"Would you like me to create an MD file with an editable preparation checklist?"**
+   - Do not create a file, draft the full Markdown document, or invoke the Markdown skill before the user explicitly agrees.
+   - If the user says yes, use the `create-preparation-md` skill. The local Copilot workspace creates the file; this MCP server does not write files.
+   - If the user says no, do not create a file. Continue normally.
+   - Do not ask this question again for the same preparation brief after the user has answered.
 
 ## Choosing the right tool
 
@@ -33,6 +39,7 @@ Use this skill only when a user asks to prepare for a company interview, create 
 - The top-level `rounds`, `questions`, and `tips` fields are deduplicated aggregates. Their `source_urls` identify every supplied experience supporting that item.
 - Mention the number of experiences included. The preparation pack includes at most eight distinct interviews.
 - Use only returned facts. Do not invent company details, question wording, interview rounds, selection criteria, dates, or likely outcomes.
+- Separate candidate-reported questions from additional suggested practice questions. Clearly label any generated plan or study advice as a suggestion, not as something candidates reported.
 - Missing evidence is not evidence that a topic will not be asked.
 - Do not infer a candidate's personal details. Do not claim that PICT experiences are verified by the employer.
 - If the evidence is thin, old, or limited to one interview, say so plainly instead of overstating a trend.
