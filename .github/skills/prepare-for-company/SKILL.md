@@ -1,11 +1,11 @@
 ---
 name: prepare-for-company
-description: Prepare for a company interview using locally stored PICT candidate experiences.
+description: Build a source-grounded PICT interview preparation brief and preparation plan from stored company experiences; not for raw experience search or listing.
 ---
 
 # PICT company interview preparation
 
-Use this skill when a user asks for a company-specific interview preparation brief based on PICT interview experiences.
+Use this skill only when a user asks to prepare for a company interview, create a preparation plan, or synthesize stored interview evidence into a preparation brief. Do not use it for ordinary requests to find, search, list, show, or retrieve raw interview experiences; use the find-company-experiences skill for those requests.
 
 ## Workflow
 

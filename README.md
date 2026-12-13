@@ -67,7 +67,7 @@ src/pict_mcp/
   seen.py                 SQLite/Postgres/optional Redis crawl state
   analytics.py            Company overview and comparison logic
   prep.py                 Deterministic company evidence-pack builder
-  server.py               Local Python FastMCP server
+  server.py               Local Python FastMCP server and eight local tools
 
 supabase/
   config.toml
@@ -397,7 +397,9 @@ python -m pict_mcp.server
 
 It uses SQLite by default or Supabase Postgres when `DATABASE_URL` is set. The default transport is `stdio`, intended for a local MCP client. The optional HTTP transport is configured with `MCP_TRANSPORT=http`; when exposing it beyond loopback, configure `MCP_AUTH_TOKEN` and use TLS at the hosting layer.
 
-The local Python server reads the configured store. Its tools do not start crawling or call an LLM.
+The local Python server exposes eight tools: seven local search/read/analytics tools and `crawl_company`. The crawl tool reuses the existing Python discovery, Crawl4AI, parser and persistence pipeline for one company. It is available only when `PICT_CRAWL_AUTHORIZED=true` is set in the local environment, and its page count is capped by `AGENT_CRAWL_MAX_PAGES` (maximum 20). It does not call an LLM.
+
+For raw company experience lookups, the `find-company-experiences` Copilot skill searches the local store first. If there are no matching records, it invokes `crawl_company` once and searches again. The separate `prepare-for-company` skill is reserved for preparation briefs and evidence synthesis.
 
 ## Tests
 

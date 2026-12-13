@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from typing import Annotated, Literal
 
 from fastmcp import FastMCP
@@ -15,11 +16,13 @@ def _build_server() -> FastMCP:
     options = {
         "name": "PICT Interview Agent",
         "instructions": (
-            "Search stored PICT interview experiences. Use search_experiences for targeted discovery, "
-            "then get_experience for full details. Use prepare_for_company for a source-grounded evidence pack. "
-            "Use company_overview and compare_companies for aggregate comparisons. "
-            "All tools read the configured local store; none of the tools crawl or call an LLM. "
-            "Missing values are null, never guessed."
+            "For requests to find, search, list, or retrieve company interview experiences, call "
+            "search_experiences first. If no local matches exist, call crawl_company once when crawling "
+            "is authorized, then search again. Use prepare_for_company only when the user asks for an "
+            "interview preparation brief, not for raw experience lookup. Use get_experience for full "
+            "details and company_overview/compare_companies for aggregate analysis. "
+            "crawl_company is an explicit, company-scoped refresh; it obeys PICT_CRAWL_AUTHORIZED and "
+            "the configured page cap. No tool calls an LLM. Missing values are null, never guessed."
         ),
     }
     if settings.mcp_transport == "http" and settings.mcp_auth_token:
@@ -161,6 +164,52 @@ def prepare_for_company(
     """
     with _store() as store:
         return build_prep_pack(store, _required_text(company, "company"), role, focus, max_experiences)
+
+
+
+@mcp.tool()
+async def crawl_company(
+    company: Annotated[str, Field(min_length=1, description="Company name to discover and refresh in the local PICT interview dataset.")],
+    max_pages: Annotated[int, Field(
+        ge=1,
+        le=20,
+        description="Maximum pages to attempt for this company (1–20); also capped by AGENT_CRAWL_MAX_PAGES.",
+    )] = 20,
+) -> dict:
+    """Run one authorized, company-scoped PICT Live refresh and persist parsed experiences.
+
+    This tool reuses the existing CLI ingestion pipeline. It does not bypass the
+    PICT_CRAWL_AUTHORIZED gate and never exceeds the configured page cap.
+    """
+    company_name = _required_text(company, "company")
+    if os.getenv("PICT_CRAWL_AUTHORIZED", "").strip().casefold() != "true":
+        return {
+            "status": "disabled",
+            "company": company_name,
+            "required_setting": "PICT_CRAWL_AUTHORIZED=true",
+            "message": (
+                "Company crawling is disabled. Set PICT_CRAWL_AUTHORIZED=true in the local "
+                ".env file, then restart the local MCP server."
+            ),
+        }
+
+    configured_cap = int(getattr(settings, "agent_crawl_max_pages", 20))
+    configured_cap = max(1, min(20, configured_cap))
+    effective_max_pages = min(max_pages, configured_cap)
+
+    # Reuse the same authorization, discovery, parser, retry, and persistence
+    # pipeline used by the CLI rather than implementing a second crawler path.
+    from .cli import run_crawl
+
+    stats = await run_crawl(max_pages=effective_max_pages, company=company_name)
+    status = "partial" if stats.get("failed", 0) or stats.get("truncated", False) else "completed"
+    return {
+        "status": status,
+        "company": company_name,
+        "requested_max_pages": max_pages,
+        "effective_max_pages": effective_max_pages,
+        **stats,
+    }
 
 
 if __name__ == "__main__":
