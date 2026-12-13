@@ -49,6 +49,9 @@ def test_keyword_misses_fall_back_to_company_and_unknown_is_reported(tmp_path):
     ]
     assert pack["queries_tried"][-1]["hit_count"] == 1
     assert missing["status"] == "not_found" and missing["closest_companies"] == ["Acme"]
+    assert missing["experience_count"] == 0
+    assert "No crawl was started" in missing["message"]
+    assert "next_step" not in missing
 
 
 def test_experiences_and_questions_are_capped(tmp_path):
