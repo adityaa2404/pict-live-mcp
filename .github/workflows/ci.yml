@@ -66,5 +66,5 @@ jobs:
           deno-version: v2.x
       - name: Type-check Supabase MCP function
         run: deno check --config supabase/functions/pict-live-mcp/deno.json supabase/functions/pict-live-mcp/index.ts
-      - name: Test OAuth consent page
-        run: deno test --config supabase/functions/pict-live-mcp/deno.json supabase/functions/pict-live-mcp/oauth-consent.test.ts
+      - name: Test OAuth consent page and token claims
+        run: deno test --config supabase/functions/pict-live-mcp/deno.json supabase/functions/pict-live-mcp/oauth-consent.test.ts supabase/functions/pict-live-mcp/auth-claims.test.ts
