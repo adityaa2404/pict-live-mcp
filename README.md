@@ -166,7 +166,7 @@ supabase link --project-ref <your-project-ref>
 Apply the schema:
 
 ```bash
-supabase db push
+supabase db push --remote
 ```
 
 For local development:
