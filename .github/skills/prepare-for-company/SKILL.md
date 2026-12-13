@@ -11,7 +11,7 @@ Use this skill when the user asks to prepare for a company interview, create a p
 
 1. For a direct preparation request, call `prepare_for_company` first. Pass the company and any role or focus the user supplied. Do not ask the user to repeat information already present in the conversation.
 2. Check the returned `status`.
-   - If it is `not_found`, state clearly that no local candidate-reported interview evidence is available for this company. **Do not call `crawl_company`, do not offer a database refresh, and do not ask the user to approve crawling in this preparation flow.** Do not show CLI commands or a crawl action. Continue with a concise preparation brief based only on the user's stated target role and clearly labeled general role-based recommendations. Do not invent company-specific rounds, questions, technologies, or hiring practices. If the role is not known, keep recommendations role-agnostic rather than interrupting this flow to ask for a role just to run a crawl.
+   - If it is `not_found`, state only that no candidate-reported interview experiences are available in the current evidence set. **Do not call `crawl_company`, offer a refresh, or ask for crawl approval.** Continue with a concise preparation brief based on the user's stated target role and clearly labeled general role-based recommendations. Do not invent company-specific rounds, questions, technologies, or hiring practices. If the role is not known, keep recommendations role-agnostic rather than interrupting this flow to ask for a role just to run a refresh.
    - If it is `ok`, use the returned `evidence` entries as the source of truth for interview-by-interview details. Use aggregated fields to identify patterns across those entries.
 3. Write the preparation brief in a useful order: evidence coverage, observed hiring stages (only when reported), round-by-round details (only when reported), question themes, technologies, preparation priorities, and source links. When status is `not_found`, make the lack of company-specific evidence prominent and keep the rest explicitly labeled as general preparation advice.
 4. Keep each candidate's rounds and questions associated with that candidate's experience. Do not merge details across candidates in a way that implies they came from the same interview.
@@ -50,3 +50,11 @@ Use this skill when the user asks to prepare for a company interview, create a p
 - Do not infer candidate personal details. Do not claim that PICT experiences are verified by the employer.
 - If evidence is thin, old, or limited to one interview, say so plainly instead of overstating a trend.
 - A preparation plan may go beyond reported facts, but label it as a suggested plan and explain the basis for prioritization.
+
+
+## User-facing output boundary
+
+- Never expose MCP implementation details in the preparation brief or surrounding chat. Do not show tool names, CLI commands, shell commands, environment-variable names, crawler/refresh instructions, database paths, table names, query diagnostics, tool statuses, request logs, or internal server details.
+- Do not include an **Optional refresh**, **Database refresh**, **Crawler**, or similar section. Do not tell the user how to run `python -m pict_mcp.cli` or any other internal command.
+- If evidence is unavailable, use only a plain statement such as: **"No candidate-reported interview experiences were available in the evidence set for this company."** Then clearly label any general recommendations as role-based suggestions.
+- Do not mention whether an internal lookup, query, crawl, or refresh was attempted, succeeded, failed, or was authorized. Those are implementation details, not interview-preparation content.
