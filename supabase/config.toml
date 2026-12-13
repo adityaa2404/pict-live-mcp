@@ -1,4 +1,5 @@
 project_id = "pict-live-mcp"
 
 [functions.pict-live-mcp]
-verify_jwt = true
+# The function validates Supabase Auth user access tokens itself. This keeps /health public while MCP routes remain protected.
+verify_jwt = false
