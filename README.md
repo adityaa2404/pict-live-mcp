@@ -330,8 +330,7 @@ Use this when the Supabase integration is configured to create preview branches 
 
 The repository also contains `.github/workflows/deploy-supabase-staging.yml`. This is an alternative staging deployment to the GitHub Environment named `pl-mcp`. It:
 
-1. Pushes the version-controlled Supabase Auth OAuth server configuration.
-2. Applies pending Supabase migrations.
+1. Applies pending Supabase migrations. Auth OAuth settings are configured once through the Supabase Dashboard; the workflow deliberately does not run `supabase config push` because that command requires unrelated broad configuration-read permissions on scoped PATs.
 3. Sets the optional `MCP_ALLOWED_ORIGINS` Edge Function secret when a non-empty GitHub Environment variable is configured, and removes a stale value when it is unset.
 4. Deploys `pict-live-mcp`.
 5. Checks health, protected-resource metadata, OAuth authorization-server discovery, the consent UI and the unauthenticated OAuth challenge.
@@ -398,7 +397,7 @@ authorization_url_path = "/functions/v1/pict-live-mcp/oauth/consent"
 allow_dynamic_registration = true
 ```
 
-The staging deployment workflow runs `supabase config push` before deploying the function. This enables new Supabase Auth account registration as well as OAuth 2.1 and Dynamic Client Registration. After deployment, verify under **Supabase Dashboard → Authentication → Settings** that new signups are allowed and the email provider is enabled; under **Authentication → OAuth Server**, verify OAuth 2.1, Dynamic Client Registration and the Authorization Path `/functions/v1/pict-live-mcp/oauth/consent`. The consent screen still requires a signed-in user to explicitly approve each MCP client.
+Configure Supabase Auth once in the Dashboard before the first deployment. Under **Authentication → Settings**, enable new user signups and the email provider. Under **Authentication → OAuth Server**, enable OAuth 2.1 and Dynamic Client Registration, and set the Authorization Path to `/functions/v1/pict-live-mcp/oauth/consent`. The staging workflow intentionally does not run `supabase config push`: the CLI reads unrelated database, storage, realtime and infrastructure configuration when comparing remote config, which requires broader PAT permissions than this deployment needs. The consent screen still requires a signed-in user to explicitly approve each MCP client.
 
 In **Authentication → URL Configuration**, Supabase Auth combines the Site URL with the OAuth Authorization Path. For the current Edge Function-hosted consent page, the Site URL must therefore be:
 
