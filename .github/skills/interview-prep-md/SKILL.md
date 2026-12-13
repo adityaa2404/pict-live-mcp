@@ -36,13 +36,36 @@ Extract the following where available:
 
 Do not infer a fact just because it is common for the role. Keep user facts separate from candidate-report evidence.
 
-### Ask only for high-impact missing context
+### Required intake before generating the guide
+
+After the user accepts the Markdown document offer, inspect the conversation and available files first. Then collect the two inputs below before deciding the preparation strategy.
+
+**A. Upcoming assessment / interview date**
+
+- Identify the next relevant milestone: online assessment (OA), coding assessment, technical interview, or final interview.
+- Ask for the exact date, including the year. If the OA/assessment and interview are on different dates, ask for both.
+- If the date is already clearly stated in the current conversation, do not ask the user to repeat it; show the date being used and ask for correction only if it is ambiguous or may have changed.
+- If no date is known, ask the user for the next milestone date. If it genuinely has not been scheduled, accept that answer and use an ordered study roadmap rather than inventing calendar dates.
+
+**B. Current preparation level — always offer explicit choices**
+
+Ask the user to choose one option. Do not silently infer the user's current readiness from their resume or old conversations because preparation level can change:
+
+- **A. Beginner — starting from basics:** I need to learn/relearn fundamentals and build confidence.
+- **B. Intermediate — concepts covered, practice is inconsistent:** I understand the topics but need structured problem-solving and gap fixing.
+- **C. Advanced — comfortable with most fundamentals:** I can solve standard problems and need harder questions, optimization, design depth, and mocks.
+- **D. Revision mode — already prepared:** I have studied the syllabus and mainly need high-yield revision, timed practice, and interview simulation.
+- **E. Not sure — assess me:** Use known background and recent work as context, then give a short role-relevant diagnostic. Do not label the user beginner/advanced without evidence from their answers or demonstrated work.
+
+Use a single concise message for missing inputs, for example:
+
+> Before I build the guide, what is your next OA/assessment date and your interview date (if different)? Also choose your current preparation level: **A)** Beginner, **B)** Intermediate, **C)** Advanced, **D)** Revision mode, or **E)** Not sure—assess me.
+
+Ask only for other missing information (such as daily available study time, primary language, or a JD) when it materially changes the guide. Do not turn this into a long questionnaire.
 
 - Never ask the user to repeat information already present in the conversation or supplied files.
-- Identify which missing fields would materially change priorities or the schedule. Usually these are the exact target role, primary language, interview date/days remaining, daily preparation time, and a JD when one exists.
-- Ask one compact follow-up message containing only the necessary missing details. Do not send a long questionnaire.
-- If the user says to proceed without answering, or the missing information is genuinely unavailable, continue and label the field **Not provided**.
-- Do not block document creation because a JD, resume, platform, compensation detail, location, or interview date is unavailable.
+- If the user asks you to proceed without a date or preparation-level answer, respect that and clearly label the resulting schedule/level as provisional. Do not claim the missing input was confirmed.
+- A missing JD, resume, platform, compensation detail, or location must not block useful document creation.
 - Never invent compensation, bond, location, assessment platform, target date, round duration, hiring-loop order, scoring, cut-off, or elimination weight.
 
 ## 3. Evidence hierarchy and confidence labels
@@ -120,6 +143,27 @@ Use the user's actual interview date and available study time whenever known.
 - An ordered roadmap should contain a sensible number of sessions based on the amount of material, not an arbitrary seven sessions. State that the sequence is flexible and should be compressed or expanded around the eventual interview date.
 - If daily availability is unknown, do not silently assume several hours per day. Use task-based estimates and label the schedule as provisional.
 
+## 7. Adapt the guide to the selected preparation level
+
+The selected preparation level must change the content, depth, difficulty, and time allocation of the document. Do not merely record the level in the Quick Profile.
+
+| Selected level | How to build the guide | Practice difficulty | Revision schedule |
+|---|---|---|---|
+| **Beginner** | Start with prerequisites and core concepts. Explain the key idea briefly before assigning tasks. Limit the number of patterns and prioritize foundational coverage. | Mostly Easy and approachable Medium problems; introduce Hard only when a reported topic specifically warrants it. | Build fundamentals first, then guided practice, then a small timed checkpoint. Avoid stacking multiple mock interviews before basic readiness. |
+| **Intermediate** | Assume basic familiarity. Identify gaps, prioritize recurring/JD-relevant topics, and emphasize applying concepts independently. | Mostly Medium, with selected Hard problems for high-priority areas. | Balance gap repair, independent practice, timed OA sets, project walkthroughs, and at least one mock when time permits. |
+| **Advanced** | Skip elementary explanations unless a gap is evident. Focus on correctness, complexity, optimization, edge cases, trade-offs, system/LLD depth, and explaining decisions under pressure. | Medium-to-Hard, including multi-concept and implementation-heavy problems relevant to the role. | Allocate more time to timed simulations, hard problem sets, design discussions, and deep project cross-examination. |
+| **Revision mode** | Do not recreate a full syllabus. Produce a compact high-yield sheet, rapid-fire questions, formulas/complexities, common mistakes, and the user's known weak spots. | Targeted Medium/Hard refreshers; avoid introducing large new topic areas unless essential. | Prioritize spaced review, timed mocks, error-log revision, and interview-eve preparation. |
+| **Not sure — assess me** | Use prior context to select a short diagnostic covering the role's core skills. Ask the user to answer it before assigning a final level, or clearly label any initial estimate as provisional. | Diagnostic questions should span foundational, standard, and stretch difficulty. | After reviewing answers, classify the preparation level and build the plan accordingly. Never invent a diagnostic score or claim mastery without evidence. |
+
+### Adaptation rules
+
+- Use the selected level together with the actual date and remaining time. A Beginner with two days remaining needs a triage plan, not a full beginner course; an Advanced candidate with three weeks can receive deeper practice.
+- The date determines the available preparation window; the selected level determines the starting depth and difficulty. Neither input replaces the other.
+- If the candidate's self-selected level conflicts with clear evidence from the conversation or diagnostic answers, do not silently override them. Mention the mismatch tactfully and ask whether they want the plan based on their self-assessment or demonstrated gaps.
+- For each high-priority area, state the expected outcome at the selected level (for example, "explain and solve a basic tree traversal" vs. "solve and optimize a tree path-query problem").
+- Reduce scope rather than creating an unrealistic schedule when time is short.
+- Reflect the selected level and its consequences in the Quick Profile and the opening of the revision schedule.
+
 ## 7. Required Markdown structure
 
 Use this as a flexible template, not a checklist of sections that must all be filled. Keep sections that matter for this role and omit genuinely irrelevant ones.
@@ -138,9 +182,12 @@ Use this as a flexible template, not a checklist of sections that must all be fi
 | Location / work mode | <only if supplied> |
 | Primary language | <confirmed language or Not provided> |
 | Key stack | <only user/JD/evidence-supported stack> |
-| Interview date | <date or Not provided> |
-| Time remaining | <calculated or Not provided> |
+| Next assessment / OA date | <confirmed date or Not scheduled> |
+| Interview date | <confirmed date or Not scheduled> |
+| Time remaining | <calculated from next milestone or Not available> |
+| Current preparation level | <A/B/C/D/E and user's selection> |
 | Daily preparation time | <confirmed value or Not provided> |
+| Preparation strategy | <how the selected level changes depth, problem difficulty, and schedule> |
 | Assessment platform | <reported/supplied or Not reported> |
 | Compensation / bond | <only if explicitly supplied and relevant> |
 | Evidence base | <number, roles, batches, and sample limitations> |
@@ -221,7 +268,7 @@ Use STAR for experience and behavioral stories. If no resume details are availab
 - Provide answer frameworks or cues, not fabricated personal stories.
 - Do not claim the company expects a specific answer unless the evidence supports it.
 
-## 7. Personalized Revision Schedule
+## 8. Personalized Revision Schedule
 
 If timeline and availability are known, create a real day-by-day schedule with:
 
@@ -235,7 +282,7 @@ If the date is unknown, use an ordered session roadmap, not fake dates. In eithe
 - Include timed practice and mock interviews when the time window allows.
 - Keep the plan realistic and explain any provisional assumptions.
 
-## 8. Editable Readiness Checklist
+## 9. Editable Readiness Checklist
 
 Group actionable tasks by the areas relevant to this candidate, such as coding, core CS, role-specific stack, projects, behavioral, and interview logistics.
 
@@ -248,7 +295,7 @@ Use GitHub-flavored Markdown checkboxes. Each item may include a lightweight sta
 
 Initially mark every item incomplete. Never mark anything completed on the candidate's behalf.
 
-## 9. Sources, Assumptions, and Evidence Notes
+## 10. Sources, Assumptions, and Evidence Notes
 
 - List every candidate-experience URL used.
 - List supplied JD/resume materials where appropriate.
@@ -257,7 +304,7 @@ Initially mark every item incomplete. Never mark anything completed on the candi
 - Put sources beside company-specific claims as well as in this section.
 - Clearly identify any assumptions used to build the study schedule.
 
-## 8. Checklist maintenance after creation
+## 11. Checklist maintenance after creation
 
 When the user later asks to update the document:
 
@@ -268,7 +315,7 @@ When the user later asks to update the document:
 - Add or remove tasks only as requested, or when the user asks to regenerate/reprioritize the plan.
 - If multiple preparation documents could match, ask which one to update.
 
-## 9. Quality gate before saving
+## 12. Quality gate before saving
 
 Before writing the file, verify:
 
@@ -276,14 +323,14 @@ Before writing the file, verify:
 2. **Evidence:** Are reported facts and recommendations visibly separated? Are claims supported by the correct candidate source?
 3. **Specificity:** Are practice items named and actionable, not vague placeholders?
 4. **Prioritization:** Are the top priorities justified and limited? Does priority not falsely imply frequency?
-5. **Timeline:** Does the schedule fit the real time remaining and daily availability? Are unknowns labelled?
+5. **Timeline and readiness:** Are the assessment/interview date(s) explicitly confirmed or honestly marked unknown? Is the user's selected preparation level recorded and reflected in depth, problem difficulty, and the schedule? Does the schedule fit the real time remaining and daily availability?
 6. **Completeness:** Are project details grounded in the user's actual resume/context, or clearly left as a fill-in template?
 7. **Markdown:** Is there one H1, clear H2 sections, working task-list syntax, readable tables, and no malformed Markdown?
 8. **No fabrication:** Are dates, round formats, durations, scores, compensation, platforms, questions, and company facts all supported?
 
 Do not save until the document passes these checks.
 
-## 10. Formatting and writing rules
+## 13. Formatting and writing rules
 
 - Use clean GitHub-flavored Markdown: one H1 title, H2 section headings, tables, links, checkboxes, and fenced code blocks with language tags where useful.
 - Keep explanations concise but complete enough to act on. Prefer a compact explanation plus a concrete task over long generic prose.
