@@ -308,9 +308,11 @@ The GitHub integration and the repository's GitHub Actions workflows are separat
 
 See the [Supabase GitHub integration guide](https://supabase.com/docs/guides/deployment/branching/github-integration) for the integration behavior and setup options.
 
-### Edge Function secrets required by this code
+### Optional browser-origin allowlist
 
-The Deno function requires `MCP_ALLOWED_ORIGINS` at startup. Set it as a Supabase Edge Function secret for each project/branch where the function is deployed. Use comma-separated exact origins, with no path or trailing slash:
+The Deno function does not require `MCP_ALLOWED_ORIGINS` for native or server-to-server MCP clients. Requests without an `Origin` header may connect normally, but MCP operations still require a valid Supabase OAuth access token.
+
+When a browser-based client needs direct access, set `MCP_ALLOWED_ORIGINS` as a Supabase Edge Function secret to a comma-separated list of exact HTTP(S) origins, with no path or trailing slash. Requests carrying an unlisted `Origin` header receive HTTP 403; allowed browser origins receive CORS headers. Wildcard origins are rejected.
 
 ```bash
 supabase secrets set "MCP_ALLOWED_ORIGINS=https://your-frontend.example" --remote=<project-ref> --yes
@@ -330,7 +332,7 @@ The repository also contains `.github/workflows/deploy-supabase-staging.yml`. Th
 
 1. Pushes the version-controlled Supabase Auth OAuth server configuration.
 2. Applies pending Supabase migrations.
-3. Sets `MCP_ALLOWED_ORIGINS` as an Edge Function secret.
+3. Sets the optional `MCP_ALLOWED_ORIGINS` Edge Function secret when a non-empty GitHub Environment variable is configured, and removes a stale value when it is unset.
 4. Deploys `pict-live-mcp`.
 5. Checks health, protected-resource metadata, OAuth authorization-server discovery, the consent UI and the unauthenticated OAuth challenge.
 
@@ -341,7 +343,7 @@ Configure these GitHub Environment values before running it:
 | Secret | `SUPABASE_ACCESS_TOKEN` | Supabase personal access token |
 | Secret | `SUPABASE_DB_PASSWORD` | Database password for the target project |
 | Variable | `SUPABASE_PROJECT_REF` | 20-character Supabase project ref |
-| Variable | `MCP_ALLOWED_ORIGINS` | Exact allowed browser origins |
+| Variable (optional) | `MCP_ALLOWED_ORIGINS` | Exact allowed browser origins; omit for origin-less native/server-to-server clients |
 
 Run it from **GitHub → Actions → Deploy Supabase Staging → Run workflow**, selecting the feature branch. This manual workflow is not required when the Supabase GitHub integration is already deploying that same target.
 
@@ -433,7 +435,7 @@ Add the hosted endpoint to `.vscode/mcp.json` (or VS Code's MCP Servers UI):
 
 No bearer token or OAuth client ID is hardcoded in this file. On the first connection, VS Code should receive the 401 challenge, open the browser authorization flow, and keep the resulting OAuth credentials in its own credential storage.
 
-The Supabase gateway JWT check is disabled for this function so that `/health` and OAuth discovery/consent routes can be public. The `withOAuthProtectedResource` middleware publishes RFC 9728 metadata and adds the `WWW-Authenticate` challenge. The application itself protects MCP routes, verifies Supabase JWT claims, and requires an OAuth `client_id`. The CORS middleware allows browser origins listed in `MCP_ALLOWED_ORIGINS`; native clients without an `Origin` header still have to authenticate.
+The Supabase gateway JWT check is disabled for this function so that `/health` and OAuth discovery/consent routes can be public. The `withOAuthProtectedResource` middleware publishes RFC 9728 metadata and adds the `WWW-Authenticate` challenge. The application itself protects MCP routes, verifies Supabase JWT claims, and requires an OAuth `client_id`. Requests carrying an `Origin` header are accepted only when that exact origin is listed in the optional `MCP_ALLOWED_ORIGINS` allowlist. Requests without an `Origin` header are supported for native and server-to-server clients, but MCP routes still require OAuth authentication.
 
 ### Operational limits in the current implementation
 
