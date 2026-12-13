@@ -37,7 +37,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for name in SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_REF MCP_ALLOWED_ORIGINS; do
+          for name in SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_REF; do
             if [ -z "${!name}" ]; then
               echo "::error::Missing required GitHub Environment secret/variable: $name"
               exit 1
@@ -54,8 +54,18 @@ jobs:
       - name: Apply reviewed database migrations
         run: supabase db push --remote="$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PASSWORD" --yes
 
-      - name: Set the Edge Function CORS allowlist
-        run: supabase secrets set "MCP_ALLOWED_ORIGINS=$MCP_ALLOWED_ORIGINS" --remote="$SUPABASE_PROJECT_REF" --yes
+      - name: Configure the optional Edge Function CORS allowlist
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "${MCP_ALLOWED_ORIGINS//[[:space:]]/}" ]]; then
+            supabase secrets set "MCP_ALLOWED_ORIGINS=$MCP_ALLOWED_ORIGINS" --remote="$SUPABASE_PROJECT_REF" --yes
+          else
+            existing_secrets="$(supabase secrets list --remote="$SUPABASE_PROJECT_REF")"
+            if grep -q 'MCP_ALLOWED_ORIGINS' <<< "$existing_secrets"; then
+              supabase secrets unset MCP_ALLOWED_ORIGINS --remote="$SUPABASE_PROJECT_REF" --yes
+            fi
+          fi
 
       - name: Deploy Streamable HTTP MCP Edge Function
         run: supabase functions deploy pict-live-mcp --remote="$SUPABASE_PROJECT_REF" --use-api --yes
