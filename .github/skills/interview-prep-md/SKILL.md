@@ -36,6 +36,16 @@ Extract the following where available:
 
 Do not infer a fact just because it is common for the role. Keep user facts separate from candidate-report evidence.
 
+### Input and form hygiene
+
+- Reuse known values from the active conversation and available candidate context. For example, if the user has already stated C++ as their primary language, record **C++** and do not ask for it again.
+- Do not ask for optional profile details merely to fill every row in the template. Ask only when the answer changes the plan materially.
+- Prefer one concise conversational prompt for missing details. Do not create a multi-step intake form for optional fields.
+- If a UI input field is genuinely used, the editable value must start empty when the information is unknown. Put examples only in the placeholder/help text.
+- Never prefill an input's value/default value with `Not provided`, `Unknown`, `e.g. Java, C++, Python`, or any combination of a known answer and placeholder text.
+- Never produce malformed concatenated values such as `cppNot provided`. If C++ is known, store/display `C++`; if unknown, leave the field empty and show an example as a placeholder only.
+- Do not ask for primary coding language if it is already established by the conversation, profile, supplied resume, or prior user response.
+
 ### Required intake before generating the guide
 
 After the user accepts the Markdown document offer, inspect the conversation and available files first. Then collect the two inputs below before deciding the preparation strategy.
@@ -67,6 +77,22 @@ Ask only for other missing information (such as daily available study time, prim
 - If the user asks you to proceed without a date or preparation-level answer, respect that and clearly label the resulting schedule/level as provisional. Do not claim the missing input was confirmed.
 - A missing JD, resume, platform, compensation detail, or location must not block useful document creation.
 - Never invent compensation, bond, location, assessment platform, target date, round duration, hiring-loop order, scoring, cut-off, or elimination weight.
+
+## User-facing privacy and implementation boundary
+
+The generated guide and all messages to the user must contain preparation information only.
+
+Never expose internal implementation details, including:
+- MCP tool names or tool-call traces.
+- CLI, shell, or Python commands.
+- Environment variables or authorization flags.
+- Crawler, crawl, database-refresh, or re-ingestion steps.
+- Local database paths, table names, query attempts, diagnostics, parser counters, or internal status fields.
+- Server logs, endpoint URLs, transport/session details, or implementation errors.
+
+Do not create sections such as **Optional refresh**, **Database refresh**, **Crawler status**, or **Internal diagnostics**. Do not include sentences such as "refresh attempted", "crawl found N pages", "database refresh can be run later", or a command for the user to execute.
+
+When company evidence is unavailable, state only the user-relevant limitation, for example: **"No candidate-reported interview experiences were available in the evidence set for this company."** Then provide general, clearly labeled role-based recommendations. Never describe whether an internal refresh/crawl was attempted or its operational results.
 
 ## 3. Evidence hierarchy and confidence labels
 
