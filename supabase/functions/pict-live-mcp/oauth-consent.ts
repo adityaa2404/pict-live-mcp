@@ -11,7 +11,7 @@ export function renderOAuthConsentPage(supabaseUrl: string, publishableKey: stri
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>Authorize PICT Live MCP</title>
+  <title>Connect to PICT Live</title>
   <style>
     :root { color-scheme: light; font-family: system-ui, sans-serif; background: #f5f6f8; color: #172033; }
     * { box-sizing: border-box; }
@@ -29,6 +29,7 @@ export function renderOAuthConsentPage(supabaseUrl: string, publishableKey: stri
     button:disabled { opacity: .55; cursor: wait; }
     .primary { width: 100%; margin-top: 16px; background: #175cd3; color: #fff; border-color: #175cd3; }
     .secondary { width: 100%; margin-top: 10px; }
+    .link-button { display: block; width: 100%; margin-top: 12px; border: 0; min-height: auto; padding: 6px; color: #175cd3; background: transparent; }
     .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 22px; }
     .approve { background: #175cd3; color: #fff; border-color: #175cd3; }
     .status { min-height: 24px; margin: 14px 0 0; color: #475467; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
@@ -41,17 +42,22 @@ export function renderOAuthConsentPage(supabaseUrl: string, publishableKey: stri
   <main>
     <p class="eyebrow">PICT Live</p>
     <h1 id="heading">Connect your account</h1>
-    <p class="muted" id="intro">Sign in to continue to the PICT Live interview-experience service.</p>
+    <p class="muted" id="intro">Sign in or create a free account to connect to PICT Live interview experiences.</p>
     <section id="login">
       <form id="password-form">
         <label for="email">Email address</label>
-        <input id="email" type="email" autocomplete="username" required>
+        <input id="email" type="email" autocomplete="email" required>
         <label for="password">Password</label>
-        <input id="password" type="password" autocomplete="current-password" required>
+        <input id="password" type="password" autocomplete="current-password" minlength="8" required>
+        <div id="confirm-wrap" hidden>
+          <label for="confirm-password">Confirm password</label>
+          <input id="confirm-password" type="password" autocomplete="new-password" minlength="8">
+        </div>
         <button class="primary" id="password-submit" type="submit">Sign in</button>
       </form>
-      <button class="secondary" id="magic-submit" type="button">Email me a sign-in link</button>
-      <p class="muted">Use an existing PICT Live account. New account creation is disabled on this page.</p>
+      <button class="secondary" id="magic-submit" type="button">Continue with an email link</button>
+      <button class="link-button" id="mode-toggle" type="button">New to PICT Live? Create an account</button>
+      <p class="muted" id="auth-footnote">Creating an account is free. Email confirmation may be required before connecting.</p>
     </section>
     <section id="consent" hidden>
       <div class="panel">
@@ -85,8 +91,12 @@ export function renderOAuthConsentPage(supabaseUrl: string, publishableKey: stri
     const intro = document.getElementById('intro');
     const passwordSubmit = document.getElementById('password-submit');
     const magicSubmit = document.getElementById('magic-submit');
+    const modeToggle = document.getElementById('mode-toggle');
+    const confirmWrap = document.getElementById('confirm-wrap');
+    const confirmPassword = document.getElementById('confirm-password');
     const approveButton = document.getElementById('approve');
     const denyButton = document.getElementById('deny');
+    let authMode = 'signin';
 
     function message(value, isError = false) {
       status.textContent = value || '';
@@ -95,8 +105,30 @@ export function renderOAuthConsentPage(supabaseUrl: string, publishableKey: stri
     function busy(value) {
       passwordSubmit.disabled = value;
       magicSubmit.disabled = value;
+      modeToggle.disabled = value;
       approveButton.disabled = value;
       denyButton.disabled = value;
+    }
+    function setAuthMode(mode) {
+      authMode = mode;
+      const signingUp = mode === 'signup';
+      heading.textContent = signingUp ? 'Create your PICT Live account' : 'Sign in to PICT Live';
+      intro.textContent = signingUp
+        ? 'Create a free account to connect your MCP client. No invitation is needed.'
+        : 'Sign in to continue to PICT Live interview experiences.';
+      passwordSubmit.textContent = signingUp ? 'Create account' : 'Sign in';
+      passwordSubmit.setAttribute('autocomplete', signingUp ? 'new-password' : 'current-password');
+      document.getElementById('password').setAttribute('autocomplete', signingUp ? 'new-password' : 'current-password');
+      confirmWrap.hidden = !signingUp;
+      confirmPassword.required = signingUp;
+      confirmPassword.value = '';
+      modeToggle.textContent = signingUp
+        ? 'Already have an account? Sign in'
+        : 'New to PICT Live? Create an account';
+      document.getElementById('auth-footnote').textContent = signingUp
+        ? 'Your account is created in Supabase Auth. Confirm your email if prompted, then return here to approve the MCP connection.'
+        : 'New users can create an account here. Email confirmation may be required before connecting.';
+      message('');
     }
     async function loadAuthorization() {
       if (!authorizationId) {
@@ -109,9 +141,7 @@ export function renderOAuthConsentPage(supabaseUrl: string, publishableKey: stri
       if (!sessionData.session) {
         login.hidden = false;
         consent.hidden = true;
-        heading.textContent = 'Sign in to PICT Live';
-        intro.textContent = 'Sign in with an existing account before approving this MCP connection.';
-        message('');
+        setAuthMode('signin');
         return;
       }
 
@@ -165,10 +195,38 @@ export function renderOAuthConsentPage(supabaseUrl: string, publishableKey: stri
 
     document.getElementById('password-form').addEventListener('submit', async (event) => {
       event.preventDefault();
-      busy(true);
-      message('Signing in…');
       const email = document.getElementById('email').value.trim();
       const password = document.getElementById('password').value;
+      if (authMode === 'signup') {
+        if (password.length < 8) {
+          message('Use a password with at least 8 characters.', true);
+          return;
+        }
+        if (password !== confirmPassword.value) {
+          message('The passwords do not match.', true);
+          confirmPassword.focus();
+          return;
+        }
+      }
+
+      busy(true);
+      message(authMode === 'signup' ? 'Creating your account…' : 'Signing in…');
+      if (authMode === 'signup') {
+        const { data, error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: { emailRedirectTo: window.location.href }
+        });
+        busy(false);
+        if (error) { message(error.message, true); return; }
+        if (!data.session) {
+          message('Account registration started. Check your email to confirm your address, then return here to finish connecting.');
+          return;
+        }
+        await loadAuthorization();
+        return;
+      }
+
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       busy(false);
       if (error) { message(error.message, true); return; }
@@ -182,17 +240,19 @@ export function renderOAuthConsentPage(supabaseUrl: string, publishableKey: stri
         return;
       }
       busy(true);
-      message('Sending a sign-in link…');
+      message('Sending an email link…');
       const { error } = await supabase.auth.signInWithOtp({
         email,
-        options: { emailRedirectTo: window.location.href, shouldCreateUser: false }
+        options: { emailRedirectTo: window.location.href, shouldCreateUser: true }
       });
       busy(false);
       if (error) { message(error.message, true); return; }
-      message('Check your email for a sign-in link. This page will resume authorization when you return.');
+      message('Check your inbox for an email link. New users can create their account through this link and then approve the MCP connection.');
     });
+    modeToggle.addEventListener('click', () => setAuthMode(authMode === 'signup' ? 'signin' : 'signup'));
     approveButton.addEventListener('click', () => decide('approve'));
     denyButton.addEventListener('click', () => decide('deny'));
+    setAuthMode('signin');
     await loadAuthorization();
   </script>
 </body>
