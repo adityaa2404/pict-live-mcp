@@ -1,6 +1,9 @@
 {
   "compilerOptions": {
-    "lib": ["deno.window", "deno.ns"],
+    "lib": [
+      "deno.window",
+      "deno.ns"
+    ],
     "strict": true
   },
   "imports": {
@@ -9,6 +12,7 @@
     "@supabase/supabase-js": "npm:@supabase/supabase-js@2",
     "hono": "npm:hono@^4.9.7",
     "hono/cors": "npm:hono@^4.9.7/cors",
-    "zod": "npm:zod@^4.1.13"
+    "zod": "npm:zod@^4.1.13",
+    "@supabase/server": "npm:@supabase/server@1"
   }
 }
