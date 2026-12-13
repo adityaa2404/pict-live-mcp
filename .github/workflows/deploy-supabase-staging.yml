@@ -1,0 +1,77 @@
+name: Deploy Supabase Staging
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-staging-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Apply migrations and deploy MCP
+    runs-on: ubuntu-latest
+    environment: supabase-staging
+    permissions:
+      contents: read
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+      MCP_ALLOWED_ORIGINS: ${{ vars.MCP_ALLOWED_ORIGINS }}
+    steps:
+      - name: Check out selected ref
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@3c2f5e2ae34c34e428e8e206e2c4d21fa2d20fbf
+        with:
+          version: 2.1.1
+
+      - name: Validate staging configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_REF MCP_ALLOWED_ORIGINS; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing required GitHub Environment secret/variable: $name"
+              exit 1
+            fi
+          done
+          if [[ ! "$SUPABASE_PROJECT_REF" =~ ^[a-z0-9]{20}$ ]]; then
+            echo "::error::SUPABASE_PROJECT_REF must be a 20-character Supabase project ref."
+            exit 1
+          fi
+
+      - name: Apply reviewed database migrations
+        run: supabase db push --remote "$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PASSWORD" --yes
+
+      - name: Set the Edge Function CORS allowlist
+        run: supabase secrets set "MCP_ALLOWED_ORIGINS=$MCP_ALLOWED_ORIGINS" --project-ref "$SUPABASE_PROJECT_REF" --yes
+
+      - name: Deploy Streamable HTTP MCP Edge Function
+        run: supabase functions deploy pict-live-mcp --project-ref "$SUPABASE_PROJECT_REF" --use-api
+
+      - name: Verify function health and authentication gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          endpoint="https://${SUPABASE_PROJECT_REF}.supabase.co/functions/v1/pict-live-mcp"
+          health="$(curl --fail --silent --show-error "$endpoint/health")"
+          echo "$health" | grep -q '"status":"ok"'
+
+          status="$(curl --silent --show-error --output /tmp/mcp-auth-response --write-out '%{http_code}' \
+            --request POST "$endpoint" \
+            --header 'content-type: application/json' \
+            --data '{}')"
+          if [ "$status" != "401" ]; then
+            echo "::error::Expected an unauthenticated MCP request to return 401; got $status."
+            cat /tmp/mcp-auth-response
+            exit 1
+          fi
+          echo "Health route is live and unauthenticated MCP access is rejected."
