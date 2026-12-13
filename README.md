@@ -70,6 +70,7 @@ src/pict_mcp/
   server.py               Local Python FastMCP server and eight local tools
 
 .github/skills/
+  guardrails.md                      Shared policy for all Copilot skills
   find-company-experiences/SKILL.md  Search first; crawl once on a raw-search miss
   prepare-for-company/SKILL.md       Build source-grounded preparation briefs; offer optional export
   interview-prep-md/SKILL.md         Create a customized Markdown prep guide and checklist
@@ -404,7 +405,7 @@ It uses SQLite by default or Supabase Postgres when `DATABASE_URL` is set. The d
 
 The local Python server exposes eight tools: seven local search/read/analytics tools and `crawl_company`. The crawl tool reuses the existing Python discovery, Crawl4AI, parser and persistence pipeline for one company. It is available only when `PICT_CRAWL_AUTHORIZED=true` is set in the local environment, and its page count is capped by `AGENT_CRAWL_MAX_PAGES` (maximum 20). It does not call an LLM.
 
-For raw company experience lookups, the `find-company-experiences` Copilot skill searches the local store first. If there are no matching records, it invokes `crawl_company` once and searches again. The separate `prepare-for-company` skill is reserved for preparation briefs and evidence synthesis. If `prepare_for_company` has no local evidence, it does not trigger or ask for a crawl; Copilot states the evidence limitation and continues with clearly labeled role-based guidance. After presenting the brief, it offers an optional Markdown export. If the user agrees, Copilot activates the independent `interview-prep-md` skill to ask for the assessment/interview date and preparation level, gather any other necessary context, and create a customized workspace document with an editable checklist. The document skill does not add an MCP tool or write through the server.
+All three Copilot skills follow the shared policy in `.github/skills/guardrails.md`. For raw company experience lookups, the `find-company-experiences` skill searches local records first; on a miss it attempts one company-scoped refresh automatically, without asking for confirmation, and searches again. It respects the existing server authorization gate and does not expose configuration details. The separate `prepare-for-company` skill is reserved for preparation briefs; if no local evidence exists, it does not crawl and continues with clearly labeled role-based guidance. After presenting a brief, it offers an optional Markdown export. If the user agrees, Copilot activates the independent `interview-prep-md` skill, which gathers the assessment/interview date and preparation level and creates a customized workspace document with an editable checklist. The document skill does not add an MCP tool or write through the server.
 
 ## Tests
 
