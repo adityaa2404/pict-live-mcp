@@ -173,7 +173,7 @@ Copy `.env.example` to `.env` and set only the values needed for the selected wo
 | `CRAWL_MIN_DELAY_SECONDS` | `0.5` | Minimum delay between fetch starts |
 | `CRAWL_TIMEOUT_MS` | `30000` | Page timeout |
 | `REVISIT_HOURS` | `24` | Revisit interval for successfully parsed pages |
-| `PICT_CRAWL_AUTHORIZED` | Unset/false | Must be `true before the Python CLI or local MCP crawl tool can crawl |
+| `PICT_CRAWL_AUTHORIZED` | Unset/false | Must be `true` before the Python CLI or local MCP crawl tool can crawl |
 | `REDIS_URL` | Unset | Optional Redis mirror for crawl seen-state |
 | `MCP_TRANSPORT` | `stdio` | Local Python FastMCP transport |
 | `MCP_AUTH_TOKEN` | Unset | Static token for the optional local HTTP FastMCP mode |
