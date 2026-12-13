@@ -212,8 +212,8 @@ For a local/manual deployment instead:
 supabase login
 supabase link --project-ref <staging-project-ref>
 supabase db push --remote
-supabase secrets set MCP_ALLOWED_ORIGINS="https://app.example.com,https://preview.example.com" --project-ref <staging-project-ref>
-supabase functions deploy pict-live-mcp --project-ref <staging-project-ref>
+supabase secrets set MCP_ALLOWED_ORIGINS="https://app.example.com,https://preview.example.com" --remote=<staging-project-ref> --yes
+supabase functions deploy pict-live-mcp --remote=<staging-project-ref> --yes
 ```
 
 Deployed endpoint:
