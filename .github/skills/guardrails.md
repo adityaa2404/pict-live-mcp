@@ -23,21 +23,22 @@ Every skill must read and follow this file before acting. Skill-specific instruc
 
 These rules deliberately distinguish raw experience discovery from preparation:
 
-### Raw experience discovery — resolve names, then automatically refresh on a miss
+### Raw experience discovery — search, resolve spelling, crawl on every miss
 
-- For a raw company experience search, call `search_experiences` first using the company name as the user wrote it.
-- If the search returns no matches, call `list_companies` before crawling. Use the returned stored company names to check for spelling mistakes, spacing differences, abbreviations, or obvious variants.
-- If exactly one company name is an obvious match (for example, user typed "pgonepe" and the stored company is "PhonePe"), retry `search_experiences` using the exact canonical company name returned by `list_companies`.
-- If the corrected-name search finds experiences, show those results and identify the canonical company spelling naturally. Do not crawl.
-- If the corrected-name search still finds no results, use that canonical company name for the automatic refresh attempt, then search it once more.
-- If multiple stored company names are plausible matches, ask the user to choose between those names. Do not crawl an ambiguous/misspelled name.
-- If there is no plausible spelling/alias match in the company list, automatically attempt `crawl_company` once for the original requested name, then search the local records again.
-- **Never ask the user whether to crawl. Never show a Yes/No crawl confirmation and never wait for user approval.** The list lookup and spelling correction are automatic; only an actually ambiguous company identity requires clarification.
+- For a raw company experience search, call `search_experiences` first using the company name exactly as the user wrote it.
+- If that search returns zero matches, call `list_companies` immediately. Use the returned names to detect an obvious typo, spacing variation, abbreviation, or alias.
+- If one canonical company name is an obvious match (for example, "pgonepe" → "PhonePe"), retry `search_experiences` using that exact canonical name.
+- If the canonical-name search returns any matches, show them and stop; do not crawl.
+- **If the canonical-name search is still empty, immediately call `crawl_company` once using that canonical name. Do not stop after listing companies or after the corrected-name search.**
+- If no clear canonical name exists or several names look plausible, do not ask the user to clarify. Use the original company name exactly as typed and immediately call `crawl_company` once.
+- In all cases, if local search has no matching experiences after spelling resolution, a company-scoped crawl attempt is mandatory before reporting no results.
+- After a completed or partial crawl, call `search_experiences` again using the same resolved company name and show any discovered experiences.
+- **Never ask the user whether to crawl. Never show a Yes/No crawl confirmation, request approval, or wait for a response.**
+- Never return a final "no experiences found" answer before the one permitted crawl attempt has been made, unless the crawl tool itself is unavailable or returns a disabled/error result.
 - Do not crawl when matching local records already exist.
 - Respect the server's existing authorization gate and page cap. Never bypass them.
-- If crawling is disabled or unavailable, do not ask the user to enable it or change configuration. Simply say that no matching local experiences were found and the local dataset could not be refreshed in the current environment.
+- If crawling is disabled or unavailable, do not ask the user to enable it or change configuration. Simply state that no matching local experiences were found and the local dataset could not be refreshed in the current environment.
 - Do not expose crawl logs, raw counters, parser diagnostics, internal status fields, configuration values, or implementation commands in ordinary user-facing responses.
-
 ### Company preparation — never crawl
 
 - The `prepare-for-company` workflow must only use the evidence returned by `prepare_for_company`.
