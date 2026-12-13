@@ -51,11 +51,9 @@ def build_prep_pack(store: Store, company: str, role: str | None = None,
             "status": "not_found",
             "company": company,
             "experience_count": 0,
-            "closest_companies": store.company_names(5),
-            "queries_tried": queries_tried,
             "message": (
-                "No locally stored candidate interview experiences were found for this company. "
-                "No crawl was started. Continue with clearly labeled role-based preparation guidance; "
+                "No candidate-reported interview experiences are available for this company in the "
+                "current evidence set. Continue with clearly labeled role-based preparation guidance; "
                 "do not infer company-specific interview stages or questions."
             ),
         }
