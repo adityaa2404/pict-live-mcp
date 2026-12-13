@@ -65,7 +65,7 @@ jobs:
           health="$(curl --fail --silent --show-error "$endpoint/health")"
           echo "$health" | grep -q '"status":"ok"'
 
-          metadata="$(curl --fail --silent --show-error "$endpoint/.well-known/oauth-protected-resource")"
+          metadata="$(curl --fail --silent --show-error "$endpoint/oauth-protected-resource")"
           echo "$metadata" | grep -q 'authorization_servers'
 
           consent_status="$(curl --silent --show-error --output /tmp/mcp-consent.html --write-out '%{http_code}' \
