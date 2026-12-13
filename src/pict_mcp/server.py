@@ -28,8 +28,9 @@ def _build_server() -> FastMCP:
             "and do not ask the user to approve a refresh; report that no local evidence exists and continue "
             "with clearly labeled role-based guidance without inventing company-specific facts. Use "
             "get_experience for full details and company_overview/compare_companies for aggregate analysis. "
-            "crawl_company is an explicit, company-scoped refresh for raw lookup requests; it obeys "
-            "PICT_CRAWL_AUTHORIZED and the configured page cap. No tool calls an LLM. Missing values are "
+            "crawl_company is an automatic, company-scoped refresh for unresolved raw lookup requests; "
+            "it does not require the manual CLI opt-in and is capped by the configured page limit. "
+            "Manual bulk CLI crawling remains separately opt-in. No tool calls an LLM. Missing values are "
             "null, never guessed."
         ),
     }
