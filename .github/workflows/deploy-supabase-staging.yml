@@ -2,6 +2,9 @@ name: Deploy Supabase Staging
 
 on:
   workflow_dispatch:
+  push:
+    tags:
+      - 'staging-deploy-*'
 
 permissions:
   contents: read
