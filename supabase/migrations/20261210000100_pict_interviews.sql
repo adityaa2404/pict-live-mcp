@@ -1,6 +1,6 @@
 -- PICT Live MCP: managed Postgres schema for the interview dataset.
--- Python ingestion writes through DATABASE_URL. The public Edge Function reads
--- through the anon key and is restricted to SELECT by grants and RLS.
+-- Python ingestion writes through DATABASE_URL. The remote MCP Edge Function
+-- validates user sessions, then calls read RPCs with a server-only service_role key.
 
 create schema if not exists extensions;
 create extension if not exists pg_trgm with schema extensions;
@@ -20,9 +20,6 @@ begin
     end if;
 end;
 $$;
-
-grant usage on schema extensions to anon, authenticated;
-grant execute on function extensions.similarity(text, text) to anon, authenticated;
 
 create table if not exists public.pages (
     url text primary key,
@@ -313,10 +310,22 @@ $$;
 
 revoke all on public.pages, public.interviews, public.crawl_runs from anon, authenticated;
 revoke all on all functions in schema public from public;
-grant execute on function public.get_experience(text,text) to anon, authenticated;
-grant execute on function public.search_interviews(text,text,text,text,integer) to anon, authenticated;
-grant execute on function public.list_interview_companies(integer) to anon, authenticated;
-grant execute on function public.count_company_interviews(text) to anon, authenticated;
-grant execute on function public.get_company_interviews(text,integer,integer) to anon, authenticated;
-grant execute on function public.get_pict_data_status() to anon, authenticated;
-revoke all on function public.public_interview_payload(jsonb) from public, anon, authenticated;
+revoke execute on function public.get_experience(text,text) from anon, authenticated;
+revoke execute on function public.search_interviews(text,text,text,text,integer) from anon, authenticated;
+revoke execute on function public.list_interview_companies(integer) from anon, authenticated;
+revoke execute on function public.count_company_interviews(text) from anon, authenticated;
+revoke execute on function public.get_company_interviews(text,integer,integer) from anon, authenticated;
+revoke execute on function public.get_pict_data_status() from anon, authenticated;
+grant execute on function public.get_experience(text,text) to service_role;
+grant execute on function public.search_interviews(text,text,text,text,integer) to service_role;
+grant execute on function public.list_interview_companies(integer) to service_role;
+grant execute on function public.count_company_interviews(text) to service_role;
+grant execute on function public.get_company_interviews(text,integer,integer) to service_role;
+grant execute on function public.get_pict_data_status() to service_role;
+revoke all on function public.public_interview_payload(jsonb) from public, anon, authenticated, service_role;
+
+-- New public-schema functions must be explicitly granted to service_role.
+alter default privileges for role postgres
+  revoke execute on functions from public;
+alter default privileges for role postgres in schema public
+  revoke execute on functions from anon, authenticated, service_role;
