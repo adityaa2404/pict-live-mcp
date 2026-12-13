@@ -4,6 +4,10 @@ project_id = "pict-live-mcp"
 # The function validates Supabase Auth user access tokens itself. This keeps /health public while MCP routes remain protected.
 verify_jwt = false
 
+# Allow users to create their own Supabase Auth accounts from the MCP consent page.
+[auth]
+enable_signup = true
+
 # Supabase Auth acts as the OAuth 2.1 authorization server for remote MCP clients.
 # Supabase Auth redirects users to the Edge Function's browser sign-in/consent page.
 [auth.oauth_server]
