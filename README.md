@@ -69,6 +69,10 @@ src/pict_mcp/
   prep.py                 Deterministic company evidence-pack builder
   server.py               Local Python FastMCP server and eight local tools
 
+.github/skills/
+  find-company-experiences/SKILL.md  Search first; crawl once on a company miss
+  prepare-for-company/SKILL.md       Build source-grounded preparation briefs
+
 supabase/
   config.toml
   migrations/
@@ -169,7 +173,7 @@ Copy `.env.example` to `.env` and set only the values needed for the selected wo
 | `CRAWL_MIN_DELAY_SECONDS` | `0.5` | Minimum delay between fetch starts |
 | `CRAWL_TIMEOUT_MS` | `30000` | Page timeout |
 | `REVISIT_HOURS` | `24` | Revisit interval for successfully parsed pages |
-| `PICT_CRAWL_AUTHORIZED` | Unset/false | Must be `true` before a Python crawl command runs |
+| `PICT_CRAWL_AUTHORIZED` | Unset/false | Must be `true before the Python CLI or local MCP crawl tool can crawl |
 | `REDIS_URL` | Unset | Optional Redis mirror for crawl seen-state |
 | `MCP_TRANSPORT` | `stdio` | Local Python FastMCP transport |
 | `MCP_AUTH_TOKEN` | Unset | Static token for the optional local HTTP FastMCP mode |
@@ -197,7 +201,7 @@ URL-encode special characters in the password. Never put this connection string 
 
 ### Crawl PICT Live
 
-The repository owner has confirmed permission for the crawler. Crawling is still an explicit, opt-in operation; it is not started by an MCP search request and no scheduled crawler is configured in this repository.
+The repository owner has confirmed permission for the crawler. Crawling is still an explicit, opt-in operation. The local `find-company-experiences` Copilot skill requests a company-scoped refresh only after a zero-result local search and only when crawling is authorized. No scheduled crawler is configured in this repository.
 
 Set the following in the worker environment or local `.env`:
 
