@@ -57,7 +57,7 @@ jobs:
       - name: Deploy Streamable HTTP MCP Edge Function
         run: supabase functions deploy pict-live-mcp --remote="$SUPABASE_PROJECT_REF" --use-api --yes
 
-      - name: Verify function health and authentication gate
+      - name: Verify health, OAuth discovery, consent UI and authentication challenge
         shell: bash
         run: |
           set -euo pipefail
@@ -65,7 +65,20 @@ jobs:
           health="$(curl --fail --silent --show-error "$endpoint/health")"
           echo "$health" | grep -q '"status":"ok"'
 
-          status="$(curl --silent --show-error --output /tmp/mcp-auth-response --write-out '%{http_code}' \
+          metadata="$(curl --fail --silent --show-error "$endpoint/.well-known/oauth-protected-resource")"
+          echo "$metadata" | grep -q 'authorization_servers'
+
+          consent_status="$(curl --silent --show-error --output /tmp/mcp-consent.html --write-out '%{http_code}' \
+            "$endpoint/oauth/consent?authorization_id=deployment-smoke")"
+          if [ "$consent_status" != "200" ]; then
+            echo "::error::Expected the OAuth consent route to return 200; got $consent_status."
+            cat /tmp/mcp-consent.html
+            exit 1
+          fi
+          grep -q 'Review access request' /tmp/mcp-consent.html
+          grep -q 'approveAuthorization' /tmp/mcp-consent.html
+
+          status="$(curl --silent --show-error --dump-header /tmp/mcp-auth-headers --output /tmp/mcp-auth-response --write-out '%{http_code}' \
             --request POST "$endpoint" \
             --header 'content-type: application/json' \
             --data '{}')"
@@ -74,4 +87,9 @@ jobs:
             cat /tmp/mcp-auth-response
             exit 1
           fi
-          echo "Health route is live and unauthenticated MCP access is rejected."
+          if ! grep -qi '^www-authenticate: Bearer .*resource_metadata=' /tmp/mcp-auth-headers; then
+            echo "::error::Expected a WWW-Authenticate OAuth resource-metadata challenge."
+            cat /tmp/mcp-auth-headers
+            exit 1
+          fi
+          echo "Health, OAuth discovery and consent UI are live; unauthenticated MCP access returns an OAuth challenge."
