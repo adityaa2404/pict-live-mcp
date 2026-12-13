@@ -84,6 +84,8 @@ supabase/
     pict-live-mcp/
       deno.json
       index.ts             Edge Function, OAuth gate and HTTP transport
+      auth-claims.ts       Verified OAuth-only token claim validator
+      auth-claims.test.ts  OAuth token-claim gate tests
       oauth-consent.ts     Browser login and OAuth approval page
       oauth-consent.test.ts Consent page security/behavior tests
       tools.ts             Seven remote MCP tools
@@ -477,7 +479,7 @@ The GitHub Actions CI workflow performs the following checks:
 3. Applies the schema migration and the RPC-access restriction migration.
 4. Runs SQL smoke tests proving direct `anon` and `authenticated` RPC calls are denied while `service_role` can read the sanitized records.
 5. Runs Python unit and Postgres integration tests.
-6. Runs `deno check` for the Edge Function and `deno test` for the OAuth consent page.
+6. Runs `deno check` for the Edge Function and Deno tests for the OAuth consent page and OAuth-only token-claim validator.
 
 CI does not deploy to your Supabase project, import production records, test a live crawl, configure Supabase Auth users/providers, or prove full remote MCP client compatibility.
 
