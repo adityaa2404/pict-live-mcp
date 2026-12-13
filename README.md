@@ -202,7 +202,7 @@ Create a GitHub Environment named `supabase-staging`. Add these environment secr
 Add these environment variables:
 
 - `SUPABASE_PROJECT_REF`: the exact project ref for the staging project.
-- `MCP_ALLOWED_ORIGINS`: comma-separated exact browser origins, for example `https://app.example.com,https://preview.example.com`. Do not include paths or trailing slashes. For a non-browser-only MCP client, a browser origin is still required by the current Edge Function startup check; use the trusted web origin for the companion client or explicitly decide to remove browser access.
+- `MCP_ALLOWED_ORIGINS`: comma-separated exact browser origins, for example `https://app.example.com,https://preview.example.com`. Do not include paths or trailing slashes. At least one trusted browser origin must be configured for the function to start. Native MCP clients that omit the `Origin` header are not subject to the browser CORS allowlist.
 
 Then run **Actions → Deploy Supabase Staging → Run workflow** from this feature branch. The workflow applies pending migrations, sets the CORS allowlist secret, deploys the Edge Function, and checks its public health route and unauthenticated-request rejection. It is manual-only and targets the `supabase-staging` environment.
 
