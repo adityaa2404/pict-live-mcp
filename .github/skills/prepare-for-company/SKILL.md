@@ -11,9 +11,9 @@ Use this skill when the user asks to prepare for a company interview, create a p
 
 1. For a direct preparation request, call `prepare_for_company` first. Pass the company and any role or focus the user supplied. Do not ask the user to repeat information already present in the conversation.
 2. Check the returned `status`.
-   - If it is `not_found`, say that no local interview evidence was found. Show the returned `next_step` as an optional way to refresh the local database. Do not claim the company has no interviews or start a crawl yourself.
+   - If it is `not_found`, state clearly that no local candidate-reported interview evidence is available for this company. **Do not call `crawl_company`, do not offer a database refresh, and do not ask the user to approve crawling in this preparation flow.** Do not show CLI commands or a crawl action. Continue with a concise preparation brief based only on the user's stated target role and clearly labeled general role-based recommendations. Do not invent company-specific rounds, questions, technologies, or hiring practices. If the role is not known, keep recommendations role-agnostic rather than interrupting this flow to ask for a role just to run a crawl.
    - If it is `ok`, use the returned `evidence` entries as the source of truth for interview-by-interview details. Use aggregated fields to identify patterns across those entries.
-3. Write the preparation brief in a useful order: evidence coverage, observed hiring stages, round-by-round details, question themes, technologies, preparation priorities, and source links.
+3. Write the preparation brief in a useful order: evidence coverage, observed hiring stages (only when reported), round-by-round details (only when reported), question themes, technologies, preparation priorities, and source links. When status is `not_found`, make the lack of company-specific evidence prominent and keep the rest explicitly labeled as general preparation advice.
 4. Keep each candidate's rounds and questions associated with that candidate's experience. Do not merge details across candidates in a way that implies they came from the same interview.
 5. Distinguish repeated patterns from one-off reports. Use `technology_frequency` as a count of distinct experiences, not raw mentions. Do not describe a question or stage as common unless the evidence supports that claim.
 6. Separate three categories clearly:
@@ -31,7 +31,7 @@ Use this skill when the user asks to prepare for a company interview, create a p
 
 ## Choosing the right MCP tool
 
-- Use `prepare_for_company` for a complete preparation request. It returns a bounded, source-linked evidence pack and does not call an LLM or access the network.
+- Use `prepare_for_company` for a complete preparation request. It returns a bounded, source-linked evidence pack and does not call an LLM or access the network. A `not_found` result is not a crawl request; only the separate raw-search skill may initiate a company refresh after an empty `search_experiences` result.
 - Use `search_experiences` for a targeted lookup by keywords, company, role family, or batch. Search results are compact cards.
 - Use `get_experience` with exactly one returned experience id or source URL when full details are needed.
 - Use `list_companies` to discover which companies have local records after a search miss.
