@@ -79,7 +79,7 @@ app.use('*', cors({
 app.get('/oauth/consent', () => renderOAuthConsentPage(supabaseUrl!, supabaseAnonKey!));
 app.get('/health', (c) => c.json({
   status: 'ok',
-  service: 'pict-live-mcp',
+  service: 'pl-mcp',
   transport: 'streamable-http',
   authentication: 'supabase-oauth-2.1',
 }));
@@ -122,7 +122,7 @@ app.all('*', async (c) => {
   const database = createClient(supabaseUrl!, supabaseServiceRoleKey!, {
     auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
   });
-  const server = new McpServer({ name: 'PICT Live MCP', version: '1.1.0' });
+  const server = new McpServer({ name: 'PL MCP', version: '1.1.0' });
   registerPictTools(server, database);
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
