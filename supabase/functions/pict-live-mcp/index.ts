@@ -88,8 +88,26 @@ app.use('*', async (c, next) => {
   const token = authorization.startsWith('Bearer ') ? authorization.slice(7).trim() : '';
   if (!token) return c.json({ error: 'Authentication required. Send a Supabase Auth access token as a Bearer token.' }, 401);
   const authClient = createClient(supabaseUrl!, supabaseAnonKey!, { auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false } });
+
+  // Verify the JWT signature and expiry, then require Supabase's OAuth client_id claim.
+  // Regular dashboard/password sessions intentionally cannot call the MCP endpoint directly.
+  const { data: claimsData, error: claimsError } = await authClient.auth.getClaims(token);
+  const claims = claimsData?.claims as Record<string, unknown> | undefined;
+  if (
+    claimsError ||
+    !claims ||
+    typeof claims.sub !== 'string' ||
+    typeof claims.client_id !== 'string' ||
+    !claims.client_id.trim()
+  ) {
+    return c.json({ error: 'A valid Supabase OAuth access token is required. Authenticate through your MCP client.' }, 401);
+  }
+
+  // Confirm the subject still exists and matches the verified token.
   const { data, error } = await authClient.auth.getUser(token);
-  if (error || !data.user) return c.json({ error: 'Invalid or expired access token. Sign in again and retry.' }, 401);
+  if (error || !data.user || data.user.id !== claims.sub) {
+    return c.json({ error: 'Invalid or expired OAuth access token. Reconnect your MCP client.' }, 401);
+  }
   const userId = data.user.id;
   const now = Date.now();
   const bucket = buckets.get(userId);
