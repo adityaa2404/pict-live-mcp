@@ -340,7 +340,8 @@ Configure these GitHub Environment values before running it:
 | Type | Name | Purpose |
 |---|---|---|
 | Secret | `SUPABASE_ACCESS_TOKEN` | Supabase personal access token |
-| Secret | `SUPABASE_DB_PASSWORD` | Database password for the target project |
+| Secret | `SUPABASE_DB_URL` | Shared Session pooler URI for migrations (IPv4, port 5432) |
+| Secret | `SUPABASE_DB_URL` | Full shared Session pooler connection URI (IPv4, port 5432) copied from Supabase Connect |
 | Variable | `SUPABASE_PROJECT_REF` | 20-character Supabase project ref |
 | Variable (optional) | `MCP_ALLOWED_ORIGINS` | Exact allowed browser origins; omit for origin-less native/server-to-server clients |
 
