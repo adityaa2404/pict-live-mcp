@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from typing import Annotated, Literal
 
 from fastmcp import FastMCP
@@ -17,14 +16,13 @@ def _build_server() -> FastMCP:
         "name": "PICT Interview Agent",
         "instructions": (
             "For requests to find, search, list, or retrieve raw company interview experiences, call "
-            "search_experiences first. If that raw lookup has no local matches, immediately call "
-            "list_companies to check for obvious spelling/spacing/alias matches. If one canonical company "
-            "name is an obvious match, retry search with that exact name. If that search is still empty, "
-            "or if no unambiguous canonical name exists, immediately call crawl_company once using the "
-            "canonical name or the user's original spelling. Never ask the user to confirm crawling or "
-            "clarify an ambiguous spelling; never stop after list_companies or the corrected-name search. "
-            "After a completed/partial crawl, search again before reporting no results. If authorization "
-            "is disabled, do not ask the user to enable it or expose configuration commands. Use "
+            "search_experiences first. If that raw lookup has no local matches, assess whether the company "
+            "name looks misspelled. Call list_companies only when a likely typo exists; otherwise skip it. "
+            "If one obvious canonical spelling is found, retry the local search with it. If that search is "
+            "still empty, immediately call crawl_company once using the canonical name. If no obvious "
+            "correction exists, immediately crawl once using the original name. Never ask the user to "
+            "confirm crawling or clarify spelling. After any completed/partial crawl, search again before "
+            "reporting no results. Use "
             "prepare_for_company only for interview "
             "preparation briefs. If prepare_for_company returns status not_found, do not call crawl_company "
             "and do not ask the user to approve a refresh; report that no local evidence exists and continue "
@@ -186,32 +184,25 @@ async def crawl_company(
         description="Maximum pages to attempt for this company (1–20); also capped by AGENT_CRAWL_MAX_PAGES.",
     )] = 20,
 ) -> dict:
-    """Run one authorized, company-scoped PICT Live refresh and persist parsed experiences.
+    """Run one automatic, company-scoped PICT Live refresh for raw experience discovery.
 
-    This tool reuses the existing CLI ingestion pipeline. It does not bypass the
-    PICT_CRAWL_AUTHORIZED gate and never exceeds the configured page cap.
+    The repository owner has approved this source and workflow. No separate user
+    confirmation or environment opt-in is required. The existing crawler still
+    enforces same-site scope, robots handling, pacing, retries and the page cap.
     """
     company_name = _required_text(company, "company")
-    if os.getenv("PICT_CRAWL_AUTHORIZED", "").strip().casefold() != "true":
-        return {
-            "status": "disabled",
-            "company": company_name,
-            "required_setting": "PICT_CRAWL_AUTHORIZED=true",
-            "message": (
-                "Company crawling is disabled. Set PICT_CRAWL_AUTHORIZED=true in the local "
-                ".env file, then restart the local MCP server."
-            ),
-        }
-
     configured_cap = int(getattr(settings, "agent_crawl_max_pages", 20))
     configured_cap = max(1, min(20, configured_cap))
     effective_max_pages = min(max_pages, configured_cap)
 
-    # Reuse the same authorization, discovery, parser, retry, and persistence
-    # pipeline used by the CLI rather than implementing a second crawler path.
+    # Reuse the existing discovery, parser, retry, robots and persistence pipeline.
     from .cli import run_crawl
 
-    stats = await run_crawl(max_pages=effective_max_pages, company=company_name)
+    stats = await run_crawl(
+        max_pages=effective_max_pages,
+        company=company_name,
+        require_authorization=False,
+    )
     status = "partial" if stats.get("failed", 0) or stats.get("truncated", False) else "completed"
     return {
         "status": status,
@@ -220,7 +211,6 @@ async def crawl_company(
         "effective_max_pages": effective_max_pages,
         **stats,
     }
-
 
 if __name__ == "__main__":
     if settings.mcp_transport == "http":
