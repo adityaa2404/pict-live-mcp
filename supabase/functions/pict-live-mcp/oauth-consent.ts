@@ -11,7 +11,7 @@ export function renderOAuthConsentPage(supabaseUrl: string, publishableKey: stri
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>Connect to PICT Live</title>
+  <title>Connect to PL MCP</title>
   <style>
     :root { color-scheme: light; font-family: system-ui, sans-serif; background: #f5f6f8; color: #172033; }
     * { box-sizing: border-box; }
@@ -40,9 +40,9 @@ export function renderOAuthConsentPage(supabaseUrl: string, publishableKey: stri
 </head>
 <body>
   <main>
-    <p class="eyebrow">PICT Live</p>
+    <p class="eyebrow">PL MCP</p>
     <h1 id="heading">Connect your account</h1>
-    <p class="muted" id="intro">Sign in or create a free account to connect to PICT Live interview experiences.</p>
+    <p class="muted" id="intro">Sign in or create a free account to connect to the interview-experience service.</p>
     <section id="login">
       <form id="password-form">
         <label for="email">Email address</label>
@@ -56,7 +56,7 @@ export function renderOAuthConsentPage(supabaseUrl: string, publishableKey: stri
         <button class="primary" id="password-submit" type="submit">Sign in</button>
       </form>
       <button class="secondary" id="magic-submit" type="button">Continue with an email link</button>
-      <button class="link-button" id="mode-toggle" type="button">New to PICT Live? Create an account</button>
+      <button class="link-button" id="mode-toggle" type="button">New to PL MCP? Create an account</button>
       <p class="muted" id="auth-footnote">Creating an account is free. Email confirmation may be required before connecting.</p>
     </section>
     <section id="consent" hidden>
@@ -69,7 +69,7 @@ export function renderOAuthConsentPage(supabaseUrl: string, publishableKey: stri
       </div>
       <strong>Requested permissions</strong>
       <ul class="scope-list" id="scopes"></ul>
-      <p class="muted">Approving lets this application connect to your PICT Live MCP account. You can deny the request instead.</p>
+      <p class="muted">Approving lets this application connect to PL MCP. You can deny the request instead.</p>
       <div class="actions">
         <button id="deny" type="button">Deny</button>
         <button class="approve" id="approve" type="button">Approve</button>
@@ -112,10 +112,10 @@ export function renderOAuthConsentPage(supabaseUrl: string, publishableKey: stri
     function setAuthMode(mode) {
       authMode = mode;
       const signingUp = mode === 'signup';
-      heading.textContent = signingUp ? 'Create your PICT Live account' : 'Sign in to PICT Live';
+      heading.textContent = signingUp ? 'Create your PL MCP account' : 'Sign in to PL MCP';
       intro.textContent = signingUp
         ? 'Create a free account to connect your MCP client. No invitation is needed.'
-        : 'Sign in to continue to PICT Live interview experiences.';
+        : 'Sign in to continue to PL MCP.';
       passwordSubmit.textContent = signingUp ? 'Create account' : 'Sign in';
       passwordSubmit.setAttribute('autocomplete', signingUp ? 'new-password' : 'current-password');
       document.getElementById('password').setAttribute('autocomplete', signingUp ? 'new-password' : 'current-password');
@@ -124,7 +124,7 @@ export function renderOAuthConsentPage(supabaseUrl: string, publishableKey: stri
       confirmPassword.value = '';
       modeToggle.textContent = signingUp
         ? 'Already have an account? Sign in'
-        : 'New to PICT Live? Create an account';
+        : 'New to PL MCP? Create an account';
       document.getElementById('auth-footnote').textContent = signingUp
         ? 'Your account is created in Supabase Auth. Confirm your email if prompted, then return here to approve the MCP connection.'
         : 'New users can create an account here. Email confirmation may be required before connecting.';
