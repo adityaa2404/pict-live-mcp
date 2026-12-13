@@ -73,21 +73,43 @@ async def test_mcp_exposes_eight_tools_and_can_call_search(tmp_path, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_crawl_company_reports_disabled_without_authorization(monkeypatch):
+async def test_crawl_company_runs_without_manual_cli_opt_in(monkeypatch):
     from fastmcp import Client
     import pict_mcp.server as server_module
+    import pict_mcp.cli as cli_module
 
     monkeypatch.delenv("PICT_CRAWL_AUTHORIZED", raising=False)
+    calls = []
+
+    async def fake_run_crawl(max_pages, company=None, *, require_authorization=True):
+        calls.append({
+            "max_pages": max_pages,
+            "company": company,
+            "require_authorization": require_authorization,
+        })
+        return {
+            "discovered": 1,
+            "attempted": 1,
+            "parsed": 1,
+            "failed": 0,
+            "truncated": False,
+            "experience_count": 1,
+        }
+
+    monkeypatch.setattr(cli_module, "run_crawl", fake_run_crawl)
 
     async with Client(server_module.mcp) as client:
-        result = await client.call_tool("crawl_company", {"company": "ARAI"})
+        result = await client.call_tool("crawl_company", {"company": "PhonePe"})
 
     assert not result.is_error
+    assert calls == [{
+        "max_pages": 20,
+        "company": "PhonePe",
+        "require_authorization": False,
+    }]
     payload = json.loads(result.content[0].text)
-    assert payload["status"] == "disabled"
-    assert payload["company"] == "ARAI"
-    assert payload["required_setting"] == "PICT_CRAWL_AUTHORIZED=true"
-
+    assert payload["status"] == "completed"
+    assert payload["experience_count"] == 1
 
 @pytest.mark.asyncio
 async def test_crawl_company_reuses_cli_pipeline_and_honors_page_cap(monkeypatch):
@@ -103,8 +125,14 @@ async def test_crawl_company_reuses_cli_pipeline_and_honors_page_cap(monkeypatch
     )
     calls = []
 
-    async def fake_run_crawl(max_pages, company=None):
-        calls.append({"max_pages": max_pages, "company": company})
+    monkeypatch.delenv("PICT_CRAWL_AUTHORIZED", raising=False)
+
+    async def fake_run_crawl(max_pages, company=None, *, require_authorization=True):
+        calls.append({
+            "max_pages": max_pages,
+            "company": company,
+            "require_authorization": require_authorization,
+        })
         return {
             "discovered": 3,
             "eligible": 3,
@@ -126,12 +154,26 @@ async def test_crawl_company_reuses_cli_pipeline_and_honors_page_cap(monkeypatch
         )
 
     assert not result.is_error
-    assert calls == [{"max_pages": 7, "company": "ARAI"}]
+    assert calls == [{
+        "max_pages": 7,
+        "company": "ARAI",
+        "require_authorization": False,
+    }]
     payload = json.loads(result.content[0].text)
     assert payload["status"] == "completed"
     assert payload["effective_max_pages"] == 7
     assert payload["parsed"] == 2
     assert payload["experience_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_manual_cli_crawl_still_requires_explicit_authorization(monkeypatch):
+    import pict_mcp.cli as cli_module
+
+    monkeypatch.delenv("PICT_CRAWL_AUTHORIZED", raising=False)
+
+    with pytest.raises(RuntimeError, match="Manual CLI crawling requires"):
+        await cli_module.run_crawl(max_pages=1, company="ARAI")
 
 
 @pytest.mark.asyncio
