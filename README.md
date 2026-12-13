@@ -1,6 +1,6 @@
-# PICT Live MCP
+# PL MCP
 
-A source-grounded MCP service for searching and preparing from **PICT Live interview experiences**. It stores parsed interview records in SQLite or Supabase Postgres and exposes read-only tools to MCP clients.
+**PL MCP** is a source-grounded MCP service for searching and preparing from interview experiences published on PICT Live. It stores parsed interview records in SQLite or Supabase Postgres and exposes read-only tools to MCP clients.
 
 The repository contains two separate runtimes:
 
