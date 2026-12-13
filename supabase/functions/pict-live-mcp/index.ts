@@ -8,7 +8,23 @@ import { registerPictTools } from './tools.ts';
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL');
 const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? Deno.env.get('SUPABASE_PUBLISHABLE_KEY');
-const allowedOrigins = (Deno.env.get('MCP_ALLOWED_ORIGINS') ?? '').split(',').map((v) => v.trim()).filter(Boolean);
+const allowedOrigins = new Set(
+  (Deno.env.get('MCP_ALLOWED_ORIGINS') ?? '').split(',').map((v) => v.trim()).filter(Boolean),
+);
+if (allowedOrigins.size === 0) {
+  throw new Error('MCP_ALLOWED_ORIGINS must contain at least one explicit browser origin.');
+}
+for (const origin of allowedOrigins) {
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    throw new Error(`Invalid MCP_ALLOWED_ORIGINS entry: ${origin}`);
+  }
+  if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.origin !== origin) {
+    throw new Error(`MCP_ALLOWED_ORIGINS entries must be exact HTTP(S) origins without paths or trailing slashes: ${origin}`);
+  }
+}
 const buckets = new Map<string, { count: number; resetAt: number }>();
 const WINDOW_MS = 60_000;
 const USER_LIMIT = 60;
@@ -19,7 +35,7 @@ type AppEnv = { Variables: { userId: string; accessToken: string } };
 
 const app = new Hono<AppEnv>();
 app.use('*', cors({
-  origin: (origin) => !origin ? '' : (allowedOrigins.length === 0 || allowedOrigins.includes(origin) ? origin : ''),
+  origin: (origin) => !origin ? '' : (allowedOrigins.has(origin) ? origin : ''),
   allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
   allowHeaders: ['authorization', 'content-type', 'mcp-protocol-version', 'mcp-session-id', 'last-event-id'],
   exposeHeaders: ['mcp-session-id', 'mcp-protocol-version'],
