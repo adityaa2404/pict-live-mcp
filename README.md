@@ -83,7 +83,9 @@ supabase/
   functions/
     pict-live-mcp/
       deno.json
-      index.ts             Edge Function, auth and HTTP transport
+      index.ts             Edge Function, OAuth gate and HTTP transport
+      oauth-consent.ts     Browser login and OAuth approval page
+      oauth-consent.test.ts Consent page security/behavior tests
       tools.ts             Seven remote MCP tools
 
 tests/                     Python and Postgres smoke tests
@@ -364,17 +366,56 @@ https://<project-ref>.supabase.co/functions/v1/pict-live-mcp
 
 The function uses the MCP TypeScript SDK and a stateless Streamable HTTP transport. It creates the MCP server and transport for each request; it does not rely on in-memory MCP sessions.
 
-### Authentication
+### OAuth 2.1 authentication
 
-The Supabase gateway JWT check is disabled for this function so that `/health` can be public. The application itself protects the MCP routes:
+The remote MCP endpoint uses Supabase Auth as its OAuth 2.1 authorization server. The Edge Function uses `@supabase/server`'s `withOAuthProtectedResource` wrapper to publish OAuth Protected Resource Metadata at:
 
-1. The request must include `Authorization: Bearer <supabase-access-token>`.
-2. The function validates the token with `supabase.auth.getUser(token)` using the publishable/anon key.
-3. The function executes Postgres RPCs using its server-only `service_role` credential. The caller's token is not forwarded to database requests.
+```text
+https://<project-ref>.supabase.co/functions/v1/pict-live-mcp/oauth-protected-resource
+```
 
-A Supabase Auth user/session is required for the remote MCP endpoint. This is Supabase Auth JWT validation; this implementation is **not a general MCP OAuth 2.1 authorization server**.
+Unauthenticated MCP requests receive HTTP 401 with a `WWW-Authenticate` challenge that points MCP clients to this metadata. The client discovers the Supabase authorization server, registers through Dynamic Client Registration when enabled, and runs the Authorization Code + PKCE flow. Supabase issues and refreshes the access tokens. The Edge Function validates the resulting Supabase Auth user token before accepting MCP requests.
 
-The CORS middleware allows browser origins listed in `MCP_ALLOWED_ORIGINS`. Requests without an `Origin` header are not browser CORS requests; they must still pass the MCP route's bearer-token check.
+After authentication, the Edge Function executes database RPCs with its server-only `service_role` key. The user's token is not forwarded to Postgres. The service-role key is never returned to the browser consent page or MCP client.
+
+#### Configure Supabase Auth once
+
+In **Supabase Dashboard → Authentication → OAuth Server**:
+
+1. Enable the OAuth 2.1 server.
+2. Enable Dynamic Client Registration so MCP clients such as VS Code can register without a manually configured client ID. Require user approval for client connections.
+3. Set the Authorization Path to `/functions/v1/pict-live-mcp/oauth/consent`.
+
+In **Authentication → URL Configuration**, the built-in consent page is hosted on the Supabase project domain. Set the Site URL to `https://<project-ref>.supabase.co` if that is not already the configured site URL. Add this exact URL to the Redirect URLs allow-list for the passwordless sign-in callback:
+
+```text
+https://<project-ref>.supabase.co/functions/v1/pict-live-mcp/oauth/consent
+```
+
+Changing the Site URL can affect other Auth email redirects in the project. Check any existing app before changing it. If the project already uses a separate website as its Site URL, host this same consent UI at that website's configured authorization path instead of changing the Site URL blindly.
+
+The consent page supports existing-user email/password sign-in and email magic links. Magic-link sign-in does not create new accounts (`shouldCreateUser: false`). Create or invite users through the project's intended account-provisioning process. The page shows the OAuth client name, redirect destination and requested scopes, and requires an explicit Approve or Deny action.
+
+Supabase OAuth 2.1 Server is currently documented as beta. For production OAuth use, Supabase recommends asymmetric JWT signing keys (RS256 or ES256); evaluate that change in the project's JWT Signing Keys settings before production rollout.
+
+#### Connect from VS Code
+
+Add the hosted endpoint to `.vscode/mcp.json` (or VS Code's MCP Servers UI):
+
+```json
+{
+  "servers": {
+    "pict-live": {
+      "type": "http",
+      "url": "https://<project-ref>.supabase.co/functions/v1/pict-live-mcp"
+    }
+  }
+}
+```
+
+No bearer token or OAuth client ID is hardcoded in this file. On the first connection, VS Code should receive the 401 challenge, open the browser authorization flow, and keep the resulting OAuth credentials in its own credential storage.
+
+The Supabase gateway JWT check is disabled for this function so that `/health` and OAuth discovery/consent routes can be public. The application itself protects MCP routes and validates the Supabase Auth user token. The CORS middleware allows browser origins listed in `MCP_ALLOWED_ORIGINS`; native clients without an `Origin` header still have to authenticate.
 
 ### Operational limits in the current implementation
 
@@ -382,7 +423,7 @@ The CORS middleware allows browser origins listed in `MCP_ALLOWED_ORIGINS`. Requ
 - The 256 KiB request check uses the declared `Content-Length` header. It is not a streaming body-size enforcement mechanism for requests that omit that header.
 - Email/mobile redaction is regex-based and best effort.
 - Database read RPCs are restricted to `service_role`; direct `anon` and `authenticated` calls are denied.
-- The function has not been validated with a full external MCP client interoperability test in a deployed Supabase project.
+- The OAuth flow has not yet been validated end-to-end with a real VS Code MCP client against a deployed Supabase project.
 
 ## Remote MCP tools
 
@@ -429,7 +470,7 @@ The GitHub Actions CI workflow performs the following checks:
 3. Applies the schema migration and the RPC-access restriction migration.
 4. Runs SQL smoke tests proving direct `anon` and `authenticated` RPC calls are denied while `service_role` can read the sanitized records.
 5. Runs Python unit and Postgres integration tests.
-6. Runs `deno check` for the Edge Function.
+6. Runs `deno check` for the Edge Function and `deno test` for the OAuth consent page.
 
 CI does not deploy to your Supabase project, import production records, test a live crawl, configure Supabase Auth users/providers, or prove full remote MCP client compatibility.
 
