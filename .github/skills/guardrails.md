@@ -23,11 +23,16 @@ Every skill must read and follow this file before acting. Skill-specific instruc
 
 These rules deliberately distinguish raw experience discovery from preparation:
 
-### Raw experience discovery — automatic refresh on a miss
+### Raw experience discovery — resolve names, then automatically refresh on a miss
 
-- For a raw company experience search, search the local records first.
-- If there are no matching local records, automatically attempt `crawl_company` once for that company, then search the local records again.
-- **Never ask the user whether to crawl. Never show a Yes/No crawl confirmation and never wait for user approval.**
+- For a raw company experience search, call `search_experiences` first using the company name as the user wrote it.
+- If the search returns no matches, call `list_companies` before crawling. Use the returned stored company names to check for spelling mistakes, spacing differences, abbreviations, or obvious variants.
+- If exactly one company name is an obvious match (for example, user typed "pgonepe" and the stored company is "PhonePe"), retry `search_experiences` using the exact canonical company name returned by `list_companies`.
+- If the corrected-name search finds experiences, show those results and identify the canonical company spelling naturally. Do not crawl.
+- If the corrected-name search still finds no results, use that canonical company name for the automatic refresh attempt, then search it once more.
+- If multiple stored company names are plausible matches, ask the user to choose between those names. Do not crawl an ambiguous/misspelled name.
+- If there is no plausible spelling/alias match in the company list, automatically attempt `crawl_company` once for the original requested name, then search the local records again.
+- **Never ask the user whether to crawl. Never show a Yes/No crawl confirmation and never wait for user approval.** The list lookup and spelling correction are automatic; only an actually ambiguous company identity requires clarification.
 - Do not crawl when matching local records already exist.
 - Respect the server's existing authorization gate and page cap. Never bypass them.
 - If crawling is disabled or unavailable, do not ask the user to enable it or change configuration. Simply say that no matching local experiences were found and the local dataset could not be refreshed in the current environment.
