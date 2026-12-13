@@ -6,8 +6,9 @@ Deno.test('OAuth consent page exposes sign-in and explicit approval controls', a
   if (response.status !== 200) throw new Error('Expected HTTP 200.');
   if (!response.headers.get('content-type')?.includes('text/html')) throw new Error('Expected HTML.');
   for (const required of [
-    'signInWithPassword', 'signInWithOtp', 'shouldCreateUser: false',
-    'getAuthorizationDetails', 'approveAuthorization', 'denyAuthorization', 'authorization_id',
+    'signInWithPassword', 'signUp', 'signInWithOtp', 'shouldCreateUser: true',
+    'Create an account', 'Confirm password', 'getAuthorizationDetails',
+    'approveAuthorization', 'denyAuthorization', 'authorization_id',
   ]) {
     if (!html.includes(required)) throw new Error('Missing consent flow feature: ' + required);
   }
