@@ -42,3 +42,15 @@ Use this skill when the user asks to find, search, list, show, or retrieve inter
 - Do not invent interview rounds, questions, dates, or company facts.
 - Distinguish a successful tool call from a successful discovery of matching records.
 - If crawling is partial or some pages fail, state that limitation clearly.
+
+
+## Crawl interaction guardrails
+
+- For raw experience discovery only: after `search_experiences` returns zero company matches, automatically call `crawl_company` once. This is the default workflow.
+- **Never ask the user whether to crawl. Never show a Yes/No crawl confirmation or wait for approval.**
+- Do not crawl when local matches already exist.
+- Respect the server's existing authorization gate and page cap. Never attempt to bypass either.
+- If the crawl tool reports that crawling is disabled, do not ask the user to enable it or change settings. Simply say that no local matches were found and the local dataset could not be refreshed in the current environment.
+- Never expose `PICT_CRAWL_AUTHORIZED`, `.env` instructions, CLI commands, shell commands, or crawler implementation details in normal user-facing answers.
+- Do not include raw crawler counters, logs, or diagnostics unless the user specifically asks for technical troubleshooting.
+- This policy applies only to raw experience discovery. The separate `prepare-for-company` skill must never call crawling or ask about crawling; it continues with clearly labeled role-based guidance when no local company evidence exists.
