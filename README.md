@@ -293,7 +293,7 @@ The remote MCP Edge Function is the only application path to those RPCs:
 
 Direct RPC calls through the Data API fail for both unauthenticated (`anon`) and signed-in (`authenticated`) callers. The RPCs return sanitized projections; returned interview JSON excludes `comments`. The service-role key bypasses RLS, so it must remain inside the Edge Function environment and must never be sent to a browser, MCP client, repository, or log.
 
-The Python ingestion worker uses its separately managed `DATABASE_URL` credential to write records. The Edge Function does not receive the database password. The MCP gate verifies the JWT and requires Supabase's OAuth `client_id` claim, so a normal email/password or magic-link session token cannot be used to bypass the MCP OAuth consent flow. Any provisioned Supabase user can still authorize a registered MCP client; a separate per-user email/ID allowlist is not implemented.
+The Python ingestion worker uses its separately managed `DATABASE_URL` credential to write records. The Edge Function does not receive the database password. The MCP gate verifies the JWT and requires Supabase's OAuth `client_id` claim, so a normal email/password or magic-link session token cannot be used to bypass the MCP OAuth consent flow. Any user can create their own Supabase Auth account when signups are enabled, then authorize a registered MCP client; a separate per-user email/ID allowlist is not implemented.
 
 ## Supabase and GitHub integration
 
@@ -384,16 +384,19 @@ After authentication, the Edge Function executes database RPCs with its server-o
 
 #### Configure Supabase Auth once
 
-The OAuth server settings are version-controlled in `supabase/config.toml`:
+The OAuth and self-service registration settings are version-controlled in `supabase/config.toml`:
 
 ```toml
+[auth]
+enable_signup = true
+
 [auth.oauth_server]
 enabled = true
 authorization_url_path = "/functions/v1/pict-live-mcp/oauth/consent"
 allow_dynamic_registration = true
 ```
 
-The staging deployment workflow runs `supabase config push` before deploying the function. After deployment, verify these values under **Supabase Dashboard → Authentication → OAuth Server**: OAuth 2.1 enabled, Dynamic Client Registration enabled, and Authorization Path set to `/functions/v1/pict-live-mcp/oauth/consent`. The consent screen still requires a signed-in user to explicitly approve each client.
+The staging deployment workflow runs `supabase config push` before deploying the function. This enables new Supabase Auth account registration as well as OAuth 2.1 and Dynamic Client Registration. After deployment, verify under **Supabase Dashboard → Authentication → Settings** that new signups are allowed and the email provider is enabled; under **Authentication → OAuth Server**, verify OAuth 2.1, Dynamic Client Registration and the Authorization Path `/functions/v1/pict-live-mcp/oauth/consent`. The consent screen still requires a signed-in user to explicitly approve each MCP client.
 
 In **Authentication → URL Configuration**, Supabase Auth combines the Site URL with the OAuth Authorization Path. For the current Edge Function-hosted consent page, the Site URL must therefore be:
 
@@ -409,7 +412,7 @@ https://<project-ref>.supabase.co/functions/v1/pict-live-mcp/oauth/consent**
 
 Changing the Site URL can affect other Auth email redirects in the project. Check any existing app before changing it. If the project already uses a separate website as its Site URL, do not change it blindly: host the consent page at that existing origin plus the configured Authorization Path, and update `authorization_url_path` and the redirect allow-list to match. Supabase supports `**` as a globstar in general Auth redirect URL patterns; this is separate from OAuth client redirect URIs, which require exact matches.
 
-The consent page supports existing-user email/password sign-in and email magic links. Magic-link sign-in does not create new accounts (`shouldCreateUser: false`). Create or invite users through the project's intended account-provisioning process. The page shows the OAuth client name, redirect destination and requested scopes, and requires an explicit Approve or Deny action.
+The consent page supports public self-service registration and sign-in. New users can create an account with email/password (with password confirmation) or request an email link; the email-link flow uses `shouldCreateUser: true`, so it creates an account when needed. Existing users can sign in using either method. When email confirmation is enabled, the user confirms the address and returns to the pending authorization request before approving the MCP client. The page shows the OAuth client name, redirect destination and requested scopes, and requires an explicit Approve or Deny action. No admin invitation or pre-created account is required.
 
 Supabase OAuth 2.1 Server is currently documented as beta. For production OAuth use, Supabase recommends asymmetric JWT signing keys (RS256 or ES256); evaluate that change in the project's JWT Signing Keys settings before production rollout.
 
