@@ -278,11 +278,17 @@ The migration adds a generated PostgreSQL full-text search vector and GIN indexe
 
 ### Database access model
 
-The migration enables Row Level Security and revokes direct table access to `anon` and `authenticated`. It grants those roles execution of specific bounded read RPCs, including search, company listing, company lookup, experience lookup and data status. The RPCs return sanitized projections; returned interview JSON excludes `comments`.
+The migration enables Row Level Security and revokes direct table access from `anon` and `authenticated`. The six interview-data read RPCs are executable only by Supabase's `service_role`; execution is revoked from `PUBLIC`, `anon` and `authenticated`. Default function privileges are also tightened so newly created public-schema functions do not become callable by API roles automatically.
 
-**Important access distinction:** the SQL migration grants these read RPCs to the Supabase `anon` role as well as `authenticated`. Therefore the dataset exposed by those RPCs is publicly readable to clients that have the project's publishable/anon key. The remote MCP Edge Function has an additional Supabase Auth user-token check, but that check does not make the underlying `anon`-granted RPCs private. Do not use this access model for private interview data without changing the grants and re-testing access.
+The remote MCP Edge Function is the only application path to those RPCs:
 
-The Python ingestion worker uses `DATABASE_URL` to write records. The remote MCP function uses the Supabase publishable/anon key together with the caller's access token; it does not receive the database password or service-role key.
+1. It validates the caller's Supabase Auth access token using the publishable/anon key.
+2. It creates a separate database client with the server-only `service_role` key.
+3. It executes the read RPCs through that privileged client. The caller's JWT is not forwarded to Postgres.
+
+Direct RPC calls through the Data API fail for both unauthenticated (`anon`) and signed-in (`authenticated`) callers. The RPCs return sanitized projections; returned interview JSON excludes `comments`. The service-role key bypasses RLS, so it must remain inside the Edge Function environment and must never be sent to a browser, MCP client, repository, or log.
+
+The Python ingestion worker uses its separately managed `DATABASE_URL` credential to write records. The Edge Function does not receive the database password. Supabase Auth currently accepts any valid user session for the MCP endpoint; it does not yet implement a per-user ID allowlist.
 
 ## Supabase and GitHub integration
 
@@ -297,7 +303,7 @@ The GitHub integration and the repository's GitHub Actions workflows are separat
 
 See the [Supabase GitHub integration guide](https://supabase.com/docs/guides/deployment/branching/github-integration) for the integration behavior and setup options.
 
-### Edge Function secret required by this code
+### Edge Function secrets required by this code
 
 The Deno function requires `MCP_ALLOWED_ORIGINS` at startup. Set it as a Supabase Edge Function secret for each project/branch where the function is deployed. Use comma-separated exact origins, with no path or trailing slash:
 
@@ -305,7 +311,7 @@ The Deno function requires `MCP_ALLOWED_ORIGINS` at startup. Set it as a Supabas
 supabase secrets set "MCP_ALLOWED_ORIGINS=https://your-frontend.example" --remote=<project-ref> --yes
 ```
 
-The code rejects an empty or malformed allowlist. The Supabase project URL and publishable/anon key are provided by the Supabase Edge Function environment.
+Supabase provides `SUPABASE_URL`, `SUPABASE_ANON_KEY` / `SUPABASE_PUBLISHABLE_KEYS`, and `SUPABASE_SERVICE_ROLE_KEY` / `SUPABASE_SECRET_KEYS` to hosted Edge Functions by default. The code supports the legacy single-key variables and the newer JSON key dictionaries (using the `default` key when present). You do not need to copy the service-role/secret key into GitHub Actions or set it manually. It bypasses RLS and must remain server-side.
 
 ### Choose one deployment path per target
 
@@ -362,8 +368,8 @@ The function uses the MCP TypeScript SDK and a stateless Streamable HTTP transpo
 The Supabase gateway JWT check is disabled for this function so that `/health` can be public. The application itself protects the MCP routes:
 
 1. The request must include `Authorization: Bearer <supabase-access-token>`.
-2. The function validates the token with `supabase.auth.getUser(token)`.
-3. The same user token is forwarded to the Postgres RPC calls.
+2. The function validates the token with `supabase.auth.getUser(token)` using the publishable/anon key.
+3. The function executes Postgres RPCs using its server-only `service_role` credential. The caller's token is not forwarded to database requests.
 
 A Supabase Auth user/session is required for the remote MCP endpoint. This is Supabase Auth JWT validation; this implementation is **not a general MCP OAuth 2.1 authorization server**.
 
@@ -374,7 +380,7 @@ The CORS middleware allows browser origins listed in `MCP_ALLOWED_ORIGINS`. Requ
 - The per-user throttle is 60 requests per 60-second window in a function process. It is in-memory and is not a distributed rate limiter across Edge Function instances.
 - The 256 KiB request check uses the declared `Content-Length` header. It is not a streaming body-size enforcement mechanism for requests that omit that header.
 - Email/mobile redaction is regex-based and best effort.
-- The database read RPCs are public to `anon` as described above.
+- Database read RPCs are restricted to `service_role`; direct `anon` and `authenticated` calls are denied.
 - The function has not been validated with a full external MCP client interoperability test in a deployed Supabase project.
 
 ## Remote MCP tools
@@ -418,9 +424,9 @@ pytest -q
 The GitHub Actions CI workflow performs the following checks:
 
 1. Starts a temporary PostgreSQL 17 service.
-2. Creates the Supabase-style `anon` and `authenticated` roles used by the migration.
-3. Applies the checked-in SQL migration.
-4. Runs SQL smoke tests for direct table permissions and read RPC access.
+2. Creates Supabase-style `anon`, `authenticated` and `service_role` roles for migration validation.
+3. Applies the schema migration and the RPC-access restriction migration.
+4. Runs SQL smoke tests proving direct `anon` and `authenticated` RPC calls are denied while `service_role` can read the sanitized records.
 5. Runs Python unit and Postgres integration tests.
 6. Runs `deno check` for the Edge Function.
 
