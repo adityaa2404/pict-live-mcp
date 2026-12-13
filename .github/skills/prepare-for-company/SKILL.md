@@ -7,6 +7,10 @@ description: Build a source-grounded PICT interview preparation brief and prepar
 
 Use this skill when the user asks to prepare for a company interview, create a preparation plan, or synthesize stored interview evidence into a preparation brief. Do not use it for ordinary requests to find, search, list, show, or retrieve raw interview experiences; use the find-company-experiences skill for those requests.
 
+## Shared guardrails (mandatory)
+
+Before using this skill, read and follow the repository-wide policy in [`../guardrails.md`](../guardrails.md). Those rules are mandatory and apply in addition to the workflow below. If a skill-specific instruction conflicts with the shared guardrails, follow the stricter rule and preserve the separation between raw discovery, company preparation, and document generation.
+
 ## Workflow
 
 1. For a direct preparation request, call `prepare_for_company` first. Pass the company and any role or focus the user supplied. Do not ask the user to repeat information already present in the conversation.
