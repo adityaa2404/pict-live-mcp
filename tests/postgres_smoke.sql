@@ -25,36 +25,112 @@ insert into public.interviews (
     '{"id":"ci-smoke-acme","source_url":"https://www.pict.live/single/ci-smoke-acme","company":"Acme Engineering","role":"Software Developer","batch":"2027","rounds":[{"round_number":1,"round_name":"Technical Round","description":"Discussed database indexing and deadlocks.","questions":["Explain database deadlocks."]}],"questions":["Explain database deadlocks."],"technologies":["PostgreSQL"],"tips":[],"comments":[]}'::jsonb
 );
 
-set local role anon;
+-- Verify every application RPC is private to the Edge Function's service_role client.
+do $$
+declare
+    fn regprocedure;
+    protected_functions regprocedure[] := array[
+        'public.get_experience(text,text)'::regprocedure,
+        'public.search_interviews(text,text,text,text,integer)'::regprocedure,
+        'public.list_interview_companies(integer)'::regprocedure,
+        'public.count_company_interviews(text)'::regprocedure,
+        'public.get_company_interviews(text,integer,integer)'::regprocedure,
+        'public.get_pict_data_status()'::regprocedure
+    ];
+begin
+    foreach fn in array protected_functions loop
+        if has_function_privilege('anon', fn, 'EXECUTE') then
+            raise exception 'anon unexpectedly has EXECUTE on %', fn;
+        end if;
+        if has_function_privilege('authenticated', fn, 'EXECUTE') then
+            raise exception 'authenticated unexpectedly has EXECUTE on %', fn;
+        end if;
+        if not has_function_privilege('service_role', fn, 'EXECUTE') then
+            raise exception 'service_role is missing EXECUTE on %', fn;
+        end if;
+    end loop;
 
+    if has_function_privilege('anon', 'public.public_interview_payload(jsonb)'::regprocedure, 'EXECUTE')
+       or has_function_privilege('authenticated', 'public.public_interview_payload(jsonb)'::regprocedure, 'EXECUTE')
+       or has_function_privilege('service_role', 'public.public_interview_payload(jsonb)'::regprocedure, 'EXECUTE') then
+        raise exception 'private JSON sanitization helper is executable by an API role';
+    end if;
+end;
+$$;
+
+-- Prove an unauthenticated Data API role cannot invoke an RPC directly.
+set local role anon;
+do $$
+begin
+    begin
+        perform public.get_pict_data_status();
+        raise exception 'anon unexpectedly invoked get_pict_data_status';
+    exception
+        when insufficient_privilege then null;
+    end;
+
+    begin
+        perform 1 from public.pages;
+        raise exception 'anon unexpectedly has direct SELECT on pages';
+    exception
+        when insufficient_privilege then null;
+    end;
+end;
+$$;
+reset role;
+
+-- A signed-in Data API role is also denied; authentication alone does not bypass MCP.
+set local role authenticated;
+do $$
+begin
+    begin
+        perform * from public.search_interviews('deadlocks', 'Acme Engineering', 'sde', '2027', 10);
+        raise exception 'authenticated unexpectedly invoked search_interviews';
+    exception
+        when insufficient_privilege then null;
+    end;
+
+    begin
+        perform 1 from public.interviews;
+        raise exception 'authenticated unexpectedly has direct SELECT on interviews';
+    exception
+        when insufficient_privilege then null;
+    end;
+end;
+$$;
+reset role;
+
+-- The trusted Edge Function database role can use the read RPCs.
+set local role service_role;
 do $$
 declare
     v_count bigint;
     v_rows integer;
     v_status jsonb;
+    v_experience jsonb;
 begin
     select count(*) into v_rows
       from public.search_interviews('deadlocks', 'Acme Engineering', 'sde', '2027', 10);
     if v_rows <> 1 then
-        raise exception 'search_interviews returned %, expected 1', v_rows;
+        raise exception 'service_role search_interviews returned %, expected 1', v_rows;
     end if;
 
     select public.count_company_interviews('Acme Engineering') into v_count;
     if v_count <> 1 then
-        raise exception 'count_company_interviews returned %, expected 1', v_count;
+        raise exception 'service_role count_company_interviews returned %, expected 1', v_count;
     end if;
 
     select count(*) into v_rows
-      from public.get_company_interviews('Acme Engineering', 50);
+      from public.get_company_interviews('Acme Engineering', 50, 0);
     if v_rows <> 1 then
-        raise exception 'get_company_interviews returned %, expected 1', v_rows;
+        raise exception 'service_role get_company_interviews returned %, expected 1', v_rows;
     end if;
 
     select count(*) into v_rows
       from public.list_interview_companies(1)
      where company = 'Acme Engineering';
     if v_rows <> 1 then
-        raise exception 'list_interview_companies did not return Acme Engineering';
+        raise exception 'service_role list_interview_companies did not return Acme Engineering';
     end if;
 
     v_status := public.get_pict_data_status();
@@ -65,39 +141,15 @@ begin
         raise exception 'get_pict_data_status has unexpected page counts: %', v_status;
     end if;
 
-    begin
-        perform 1 from public.pages;
-        raise exception 'anon unexpectedly has direct SELECT on pages';
-    exception
-        when insufficient_privilege then
-            null;
-    end;
-
-    begin
-        insert into public.pages(url, status)
-        values ('https://www.pict.live/single/anon-write-attempt', 'discovered');
-        raise exception 'anon unexpectedly has INSERT on pages';
-    exception
-        when insufficient_privilege then
-            null;
-    end;
-    begin
-        perform 1 from public.interviews;
-        raise exception 'anon unexpectedly has direct SELECT on interviews';
-    exception when insufficient_privilege then null;
-    end;
-    begin
-        perform 1 from public.crawl_runs;
-        raise exception 'anon unexpectedly has direct SELECT on crawl_runs';
-    exception when insufficient_privilege then null;
-    end;
-    if public.get_experience('ci-smoke-acme', null) ->> 'id' <> 'ci-smoke-acme' then
+    v_experience := public.get_experience('ci-smoke-acme', null);
+    if v_experience ->> 'id' <> 'ci-smoke-acme' then
         raise exception 'get_experience did not return smoke record';
     end if;
-    if (public.get_experience('ci-smoke-acme', null) -> 'data_json') ? 'comments' then
+    if (v_experience -> 'data_json') ? 'comments' then
         raise exception 'public projection leaked comments';
     end if;
 end;
 $$;
+reset role;
 
 rollback;
