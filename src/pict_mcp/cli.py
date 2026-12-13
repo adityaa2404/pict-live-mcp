@@ -23,9 +23,19 @@ def _crawler():
     )
 
 
-async def run_crawl(max_pages: int, company: str | None = None) -> dict:
-    if os.getenv("PICT_CRAWL_AUTHORIZED", "").casefold() != "true":
-        raise RuntimeError("Crawling is disabled unless PICT_CRAWL_AUTHORIZED=true is set after written source-owner approval. Prefer an owner-provided export or API.")
+async def run_crawl(
+    max_pages: int,
+    company: str | None = None,
+    *,
+    require_authorization: bool = True,
+) -> dict:
+    """Run the existing crawler.
+
+    Manual CLI ingestion remains opt-in by default. The approved, bounded
+    company-scoped MCP refresh can explicitly skip that separate CLI opt-in.
+    """
+    if require_authorization and os.getenv("PICT_CRAWL_AUTHORIZED", "").casefold() != "true":
+        raise RuntimeError("Manual CLI crawling requires PICT_CRAWL_AUTHORIZED=true after source-owner approval.")
     with create_store(settings.db_path, settings.database_url) as store:
         run_id = store.start_crawl_run("manual") if hasattr(store, "start_crawl_run") else None
         try:
