@@ -7,7 +7,35 @@ import { cors } from 'hono/cors';
 import { registerPictTools } from './tools.ts';
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL');
-const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? Deno.env.get('SUPABASE_PUBLISHABLE_KEY');
+
+function readSupabaseKey(legacyName: string, keysetName: string): string | undefined {
+  const legacyKey = Deno.env.get(legacyName)?.trim();
+  if (legacyKey) return legacyKey;
+
+  const rawKeyset = Deno.env.get(keysetName);
+  if (!rawKeyset) return undefined;
+
+  let keyset: Record<string, unknown>;
+  try {
+    keyset = JSON.parse(rawKeyset) as Record<string, unknown>;
+  } catch {
+    throw new Error(`${keysetName} must contain a valid JSON key dictionary.`);
+  }
+
+  const defaultKey = keyset.default;
+  if (typeof defaultKey === 'string' && defaultKey.trim()) return defaultKey.trim();
+
+  const values = Object.values(keyset).filter(
+    (value): value is string => typeof value === 'string' && value.trim().length > 0,
+  );
+  return values.length === 1 ? values[0] : undefined;
+}
+
+const supabaseAnonKey =
+  readSupabaseKey('SUPABASE_ANON_KEY', 'SUPABASE_PUBLISHABLE_KEYS') ??
+  Deno.env.get('SUPABASE_PUBLISHABLE_KEY');
+const supabaseServiceRoleKey =
+  readSupabaseKey('SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_SECRET_KEYS');
 const allowedOrigins = new Set(
   (Deno.env.get('MCP_ALLOWED_ORIGINS') ?? '').split(',').map((v) => v.trim()).filter(Boolean),
 );
@@ -29,9 +57,11 @@ const buckets = new Map<string, { count: number; resetAt: number }>();
 const WINDOW_MS = 60_000;
 const USER_LIMIT = 60;
 const MAX_BODY_BYTES = 256 * 1024;
-if (!supabaseUrl || !supabaseAnonKey) throw new Error('Missing Supabase URL or publishable key.');
+if (!supabaseUrl || !supabaseAnonKey || !supabaseServiceRoleKey) {
+  throw new Error('Missing Supabase URL, publishable key, or server-only secret key.');
+}
 
-type AppEnv = { Variables: { userId: string; accessToken: string } };
+type AppEnv = { Variables: { userId: string } };
 
 const app = new Hono<AppEnv>();
 app.use('*', cors({
@@ -57,7 +87,6 @@ app.use('*', async (c, next) => {
   else if (++bucket.count > USER_LIMIT) return c.json({ error: 'Rate limit exceeded. Retry after the current 60-second window.' }, 429, { 'Retry-After': String(Math.ceil((bucket.resetAt - now) / 1000)) });
   if (buckets.size > 10_000) for (const [key, value] of buckets) if (value.resetAt <= now) buckets.delete(key);
   c.set('userId', userId);
-  c.set('accessToken', token);
   await next();
 });
 
@@ -65,10 +94,10 @@ app.all('*', async (c) => {
   const contentLength = Number(c.req.header('content-length') ?? 0);
   if (contentLength > MAX_BODY_BYTES) return c.json({ error: 'Request body exceeds the 256 KiB limit.' }, 413);
   const userId = c.get('userId');
-  const token = c.get('accessToken');
-  const database = createClient(supabaseUrl!, supabaseAnonKey!, {
+  // This credential is only available inside the Edge Function. Never forward
+  // the caller's JWT to Postgres: database RPC execution is reserved for service_role.
+  const database = createClient(supabaseUrl!, supabaseServiceRoleKey!, {
     auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
-    global: { headers: { Authorization: 'Bearer ' + token, 'x-mcp-user-id': userId } },
   });
   const server = new McpServer({ name: 'PICT Live MCP', version: '1.1.0' });
   registerPictTools(server, database);
