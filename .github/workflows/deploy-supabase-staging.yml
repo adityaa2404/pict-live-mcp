@@ -49,13 +49,13 @@ jobs:
           fi
 
       - name: Apply reviewed database migrations
-        run: supabase db push --remote "$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PASSWORD" --yes
+        run: supabase db push --remote="$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PASSWORD" --yes
 
       - name: Set the Edge Function CORS allowlist
-        run: supabase secrets set "MCP_ALLOWED_ORIGINS=$MCP_ALLOWED_ORIGINS" --project-ref "$SUPABASE_PROJECT_REF" --yes
+        run: supabase secrets set "MCP_ALLOWED_ORIGINS=$MCP_ALLOWED_ORIGINS" --remote="$SUPABASE_PROJECT_REF" --yes
 
       - name: Deploy Streamable HTTP MCP Edge Function
-        run: supabase functions deploy pict-live-mcp --project-ref "$SUPABASE_PROJECT_REF" --use-api
+        run: supabase functions deploy pict-live-mcp --remote="$SUPABASE_PROJECT_REF" --use-api --yes
 
       - name: Verify function health and authentication gate
         shell: bash
