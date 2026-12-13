@@ -17,7 +17,7 @@ jobs:
   deploy:
     name: Apply migrations and deploy MCP
     runs-on: ubuntu-latest
-    environment: supabase-staging
+    environment: pl-mcp
     permissions:
       contents: read
     env:
