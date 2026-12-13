@@ -79,6 +79,7 @@ supabase/
   config.toml
   migrations/
     20261210000100_pict_interviews.sql
+    20261214000100_restrict_mcp_rpc_access.sql
   functions/
     pict-live-mcp/
       deno.json
