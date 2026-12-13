@@ -18,31 +18,26 @@ Before using this skill, read and follow the repository-wide policy in [`../guar
    - `query: ""`
    - `company: <company name exactly as the user wrote it>`
    - `limit: 10`
-3. If matching experiences are found:
-   - Show the matching experience cards and their source URLs.
-   - When the user asks for full details, call `get_experience` with the returned IDs for the most relevant matches (up to five).
-   - Do not call `list_companies` or crawl when local matches already exist.
-4. If the first search returns zero matches, call `list_companies` before any crawl. Inspect the returned company names and counts to resolve a possible typo, spacing variation, abbreviation, or obvious alias.
-5. Resolve the company name:
-   - If exactly one stored company name is an obvious match, such as "pgonepe" matching stored company "PhonePe", call `search_experiences` again using the exact stored name.
-   - If the corrected-name search finds experiences, show those results and their source URLs. Refer to the company using the canonical stored spelling. Do not crawl.
-   - If the corrected-name search is empty, use the canonical stored name for the automatic one-time crawl described in step 6.
-   - If more than one stored name is a plausible match, ask the user to choose which company they meant. Do not crawl until the company is unambiguous.
-   - If no stored name is a plausible match, retain the user's original company spelling and continue to step 6.
-6. When the company identity is unambiguous and local search still has no matches, automatically call `crawl_company` once for that company. **Do not ask the user whether to crawl, request permission, or show a Yes/No confirmation.** Use the default page limit unless the user requested a smaller limit.
-7. Inspect the crawl response:
-   - If `status` is `disabled`, simply say that no matching local experiences were found and the local dataset could not be refreshed in the current environment. Do not ask the user to enable crawling and do not expose settings or commands.
-   - If `status` is `completed` or `partial`, call `search_experiences` again with the resolved company name.
-   - Summarize the outcome in user-relevant language. Do not display raw counters or crawler diagnostics unless the user explicitly asks for technical troubleshooting.
-8. If the final search finds experiences, show them with source URLs. Use `get_experience` for full records when requested or when needed to answer the user's specific question.
-9. If the final search is still empty, say that no matching experiences were found in the available local dataset. Do not claim the company has no interviews outside that dataset.
+3. If matching experiences are found, show the matching cards and source URLs. Use `get_experience` for full records when requested. Stop; do not list companies or crawl.
+4. If the first search returns zero matches, immediately call `list_companies`. Inspect the returned names for an obvious typo, spacing variation, abbreviation, or alias.
+5. Resolve the name without interrupting the user:
+   - If exactly one stored name is an obvious match, use that exact canonical spelling and call `search_experiences` again.
+   - If several names could be the match, do not ask the user to choose. Keep the original spelling from the request.
+   - If no plausible canonical name exists, keep the original spelling from the request.
+6. **Mandatory crawl step:** If the search using the resolved name returns zero matches—or if there was no clear canonical spelling—immediately call `crawl_company` once. This step is mandatory. Do not stop after `list_companies`, do not stop after the corrected-name search, and do not return a final no-results answer before attempting this crawl. Do not ask the user for permission or confirmation. Use the default page limit unless the user asked for a smaller limit.
+7. Inspect the crawl result:
+   - If crawling is disabled or the tool errors, state briefly that no local matches were found and the dataset could not be refreshed in the current environment. Do not expose configuration names, commands, logs, or diagnostics.
+   - If the crawl completes or is partial, call `search_experiences` again with the same resolved company name.
+8. Show any experiences found after the crawl, with source URLs. Use `get_experience` when full details are requested or necessary.
+9. Only if the post-crawl search is still empty, say that no matching experiences were found in the available local dataset. Do not claim the company has no interviews outside that dataset.
 
 ## Tool selection rules
 
 - `search_experiences` is always the first tool for a raw company experience lookup.
-- After a zero-result first search, `list_companies` must be called to resolve possible spelling errors before any crawl.
-- Retry search with one obvious canonical company-name match. Ask only when the company identity is genuinely ambiguous.
-- `crawl_company` is called automatically only after spelling resolution and a zero-result search, at most once per user request.
+- After a zero-result first search, call `list_companies` immediately.
+- Retry with an obvious canonical spelling when one exists; ambiguity never blocks crawling and does not trigger a clarification question.
+- If the resolved-name search is still empty, `crawl_company` is mandatory and automatic, at most once per user request.
+- Never finish the task with a no-results answer before the mandatory crawl attempt and post-crawl search.
 - `get_experience` receives only an ID or URL returned by a prior search.
 - Do not use `prepare_for_company`, `company_overview`, or `compare_companies` as substitutes for raw experience search.
 - Do not invoke the command-line crawler yourself; use the `crawl_company` MCP tool.
@@ -59,7 +54,7 @@ Before using this skill, read and follow the repository-wide policy in [`../guar
 
 ## Crawl interaction guardrails
 
-- For raw experience discovery only: after the first zero-result `search_experiences` call, call `list_companies` and resolve obvious company-name typos before deciding whether to crawl.
+- For raw experience discovery only: after the first zero-result `search_experiences` call, call `list_companies`, retry an obvious canonical spelling if available, and then crawl immediately whenever the resolved local search is empty. Do not pause for confirmation or ambiguity clarification.
 - **Never ask the user whether to crawl. Never show a Yes/No crawl confirmation or wait for approval.**
 - Do not crawl when local matches already exist.
 - Respect the server's existing authorization gate and page cap. Never attempt to bypass either.
