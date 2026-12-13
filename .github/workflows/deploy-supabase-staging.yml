@@ -50,11 +50,42 @@ jobs:
             echo "::error::SUPABASE_PROJECT_REF must be a 20-character Supabase project ref."
             exit 1
           fi
-          if [[ ! "$SUPABASE_DB_URL" =~ ^postgres(ql)?://.+@[^/]+:5432/postgres$ ]] ||
-             [[ "$SUPABASE_DB_URL" != *".pooler.supabase.com:5432/postgres" ]]; then
-            echo "::error::SUPABASE_DB_URL must be the Supabase shared Session pooler URL using port 5432."
-            exit 1
-          fi
+          python3 - <<'PY'
+          import os
+          import sys
+          from urllib.parse import urlsplit
+
+          raw_url = os.environ["SUPABASE_DB_URL"]
+          project_ref = os.environ["SUPABASE_PROJECT_REF"]
+
+          try:
+              parsed = urlsplit(raw_url)
+              valid = (
+                  parsed.scheme in ("postgres", "postgresql")
+                  and parsed.hostname is not None
+                  and parsed.hostname.endswith(".pooler.supabase.com")
+                  and parsed.port == 5432
+                  and parsed.path == "/postgres"
+                  and parsed.username == f"postgres.{project_ref}"
+                  and bool(parsed.password)
+                  and parsed.query == ""
+                  and parsed.fragment == ""
+              )
+          except ValueError:
+              valid = False
+              parsed = None
+
+          if not valid:
+              host = parsed.hostname if parsed and parsed.hostname else "(unreadable)"
+              print(
+                  "::error::SUPABASE_DB_URL is not a valid Supabase shared Session pooler URI. "
+                  "Expected username postgres.<project-ref>, host ending in .pooler.supabase.com, "
+                  "port 5432, and database /postgres. "
+                  f"Parsed host: {host}"
+              )
+              sys.exit(1)
+          print("Session pooler URI validated (host and connection parameters only; credentials hidden).")
+          PY
 
       # Auth OAuth settings are configured once in the Supabase Dashboard.
       # Avoid "supabase config push" here: its config-read API requires broad
