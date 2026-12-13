@@ -7,6 +7,7 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { registerPictTools } from './tools.ts';
 import { renderOAuthConsentPage } from './oauth-consent.ts';
+import { readOAuthAccessTokenClaims } from './auth-claims.ts';
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL');
 
@@ -92,20 +93,14 @@ app.use('*', async (c, next) => {
   // Verify the JWT signature and expiry, then require Supabase's OAuth client_id claim.
   // Regular dashboard/password sessions intentionally cannot call the MCP endpoint directly.
   const { data: claimsData, error: claimsError } = await authClient.auth.getClaims(token);
-  const claims = claimsData?.claims as Record<string, unknown> | undefined;
-  if (
-    claimsError ||
-    !claims ||
-    typeof claims.sub !== 'string' ||
-    typeof claims.client_id !== 'string' ||
-    !claims.client_id.trim()
-  ) {
+  const oauthClaims = readOAuthAccessTokenClaims(claimsData?.claims);
+  if (claimsError || !oauthClaims) {
     return c.json({ error: 'A valid Supabase OAuth access token is required. Authenticate through your MCP client.' }, 401);
   }
 
   // Confirm the subject still exists and matches the verified token.
   const { data, error } = await authClient.auth.getUser(token);
-  if (error || !data.user || data.user.id !== claims.sub) {
+  if (error || !data.user || data.user.id !== oauthClaims.sub) {
     return c.json({ error: 'Invalid or expired OAuth access token. Reconnect your MCP client.' }, 401);
   }
   const userId = data.user.id;
