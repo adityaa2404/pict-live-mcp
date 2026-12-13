@@ -40,13 +40,14 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: |
-          psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres -c "create role anon nologin; create role authenticated nologin;"
+          psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres -c "create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;"
       - name: Apply Supabase migration
         env:
           PGPASSWORD: postgres
         run: |
           psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres -f supabase/migrations/20261210000100_pict_interviews.sql
-      - name: Verify anonymous read-only RPC access
+          psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres -f supabase/migrations/20261214000100_restrict_mcp_rpc_access.sql
+      - name: Verify private RPC access and service-role reads
         env:
           PGPASSWORD: postgres
         run: |
