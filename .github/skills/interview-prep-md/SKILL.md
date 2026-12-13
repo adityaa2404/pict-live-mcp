@@ -164,7 +164,7 @@ The selected preparation level must change the content, depth, difficulty, and t
 - Reduce scope rather than creating an unrealistic schedule when time is short.
 - Reflect the selected level and its consequences in the Quick Profile and the opening of the revision schedule.
 
-## 7. Required Markdown structure
+## 8. Required Markdown structure
 
 Use this as a flexible template, not a checklist of sections that must all be filled. Keep sections that matter for this role and omit genuinely irrelevant ones.
 
@@ -304,7 +304,7 @@ Initially mark every item incomplete. Never mark anything completed on the candi
 - Put sources beside company-specific claims as well as in this section.
 - Clearly identify any assumptions used to build the study schedule.
 
-## 11. Checklist maintenance after creation
+## Checklist maintenance after creation
 
 When the user later asks to update the document:
 
@@ -315,7 +315,7 @@ When the user later asks to update the document:
 - Add or remove tasks only as requested, or when the user asks to regenerate/reprioritize the plan.
 - If multiple preparation documents could match, ask which one to update.
 
-## 12. Quality gate before saving
+## Quality gate before saving
 
 Before writing the file, verify:
 
@@ -330,7 +330,7 @@ Before writing the file, verify:
 
 Do not save until the document passes these checks.
 
-## 13. Formatting and writing rules
+## Formatting and writing rules
 
 - Use clean GitHub-flavored Markdown: one H1 title, H2 section headings, tables, links, checkboxes, and fenced code blocks with language tags where useful.
 - Keep explanations concise but complete enough to act on. Prefer a compact explanation plus a concrete task over long generic prose.
