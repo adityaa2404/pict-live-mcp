@@ -16,13 +16,16 @@ def _build_server() -> FastMCP:
     options = {
         "name": "PICT Interview Agent",
         "instructions": (
-            "For requests to find, search, list, or retrieve company interview experiences, call "
-            "search_experiences first. If no local matches exist, call crawl_company once when crawling "
-            "is authorized, then search again. Use prepare_for_company only when the user asks for an "
-            "interview preparation brief, not for raw experience lookup. Use get_experience for full "
-            "details and company_overview/compare_companies for aggregate analysis. "
-            "crawl_company is an explicit, company-scoped refresh; it obeys PICT_CRAWL_AUTHORIZED and "
-            "the configured page cap. No tool calls an LLM. Missing values are null, never guessed."
+            "For requests to find, search, list, or retrieve raw company interview experiences, call "
+            "search_experiences first. If that raw lookup has no local matches, call crawl_company once "
+            "when crawling is authorized, then search again. Use prepare_for_company only for interview "
+            "preparation briefs. If prepare_for_company returns status not_found, do not call crawl_company "
+            "and do not ask the user to approve a refresh; report that no local evidence exists and continue "
+            "with clearly labeled role-based guidance without inventing company-specific facts. Use "
+            "get_experience for full details and company_overview/compare_companies for aggregate analysis. "
+            "crawl_company is an explicit, company-scoped refresh for raw lookup requests; it obeys "
+            "PICT_CRAWL_AUTHORIZED and the configured page cap. No tool calls an LLM. Missing values are "
+            "null, never guessed."
         ),
     }
     if settings.mcp_transport == "http" and settings.mcp_auth_token:
