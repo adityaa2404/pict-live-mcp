@@ -395,13 +395,19 @@ allow_dynamic_registration = true
 
 The staging deployment workflow runs `supabase config push` before deploying the function. After deployment, verify these values under **Supabase Dashboard → Authentication → OAuth Server**: OAuth 2.1 enabled, Dynamic Client Registration enabled, and Authorization Path set to `/functions/v1/pict-live-mcp/oauth/consent`. The consent screen still requires a signed-in user to explicitly approve each client.
 
-In **Authentication → URL Configuration**, the built-in consent page is hosted on the Supabase project domain. Set the Site URL to `https://<project-ref>.supabase.co` if that is not already the configured site URL. Add this exact URL to the Redirect URLs allow-list for the passwordless sign-in callback:
+In **Authentication → URL Configuration**, Supabase Auth combines the Site URL with the OAuth Authorization Path. For the current Edge Function-hosted consent page, the Site URL must therefore be:
 
 ```text
-https://<project-ref>.supabase.co/functions/v1/pict-live-mcp/oauth/consent
+https://<project-ref>.supabase.co
 ```
 
-Changing the Site URL can affect other Auth email redirects in the project. Check any existing app before changing it. If the project already uses a separate website as its Site URL, host this same consent UI at that website's configured authorization path instead of changing the Site URL blindly.
+The consent page calls `signInWithOtp` with the current page URL, including the per-request `authorization_id` query parameter. Add this globstar Redirect URL so the dynamic query string is allowed:
+
+```text
+https://<project-ref>.supabase.co/functions/v1/pict-live-mcp/oauth/consent**
+```
+
+Changing the Site URL can affect other Auth email redirects in the project. Check any existing app before changing it. If the project already uses a separate website as its Site URL, do not change it blindly: host the consent page at that existing origin plus the configured Authorization Path, and update `authorization_url_path` and the redirect allow-list to match. Supabase supports `**` as a globstar in general Auth redirect URL patterns; this is separate from OAuth client redirect URIs, which require exact matches.
 
 The consent page supports existing-user email/password sign-in and email magic links. Magic-link sign-in does not create new accounts (`shouldCreateUser: false`). Create or invite users through the project's intended account-provisioning process. The page shows the OAuth client name, redirect destination and requested scopes, and requires an explicit Approve or Deny action.
 
