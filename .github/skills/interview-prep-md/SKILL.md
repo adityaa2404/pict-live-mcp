@@ -9,6 +9,10 @@ Create a practical, high-signal, customized Markdown interview guide for the use
 
 This is an independent Copilot skill. It is not an MCP tool and must not be folded into `prepare-for-company`.
 
+## Shared guardrails (mandatory)
+
+Before using this skill, read and follow the repository-wide policy in [`../guardrails.md`](../guardrails.md). Those rules are mandatory and apply in addition to the workflow below. If a skill-specific instruction conflicts with the shared guardrails, follow the stricter rule and preserve the separation between raw discovery, company preparation, and document generation.
+
 ## 1. Activation and handoff
 
 - Invoke this skill only when the user explicitly requests a preparation document or accepts the offer after receiving a company-preparation brief.
