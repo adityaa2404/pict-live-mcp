@@ -5,6 +5,8 @@ Deno.test('OAuth consent page exposes sign-in and explicit approval controls', a
   const html = await response.text();
   if (response.status !== 200) throw new Error('Expected HTTP 200.');
   if (!response.headers.get('content-type')?.includes('text/html')) throw new Error('Expected HTML.');
+  if (!html.includes('PL MCP')) throw new Error('Expected PL MCP product branding.');
+  if (html.includes('PICT Live')) throw new Error('The source website name must not be used as the MCP product brand.');
   for (const required of [
     'signInWithPassword', 'signUp', 'signInWithOtp', 'shouldCreateUser: true',
     'Create an account', 'Confirm password', 'getAuthorizationDetails',
