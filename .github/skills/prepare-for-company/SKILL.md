@@ -5,25 +5,31 @@ description: Build a source-grounded PICT interview preparation brief and prepar
 
 # PICT company interview preparation
 
-Use this skill only when a user asks to prepare for a company interview, create a preparation plan, or synthesize stored interview evidence into a preparation brief. Do not use it for ordinary requests to find, search, list, show, or retrieve raw interview experiences; use the find-company-experiences skill for those requests.
+Use this skill when the user asks to prepare for a company interview, create a preparation plan, or synthesize stored interview evidence into a preparation brief. Do not use it for ordinary requests to find, search, list, show, or retrieve raw interview experiences; use the find-company-experiences skill for those requests.
 
 ## Workflow
 
 1. For a direct preparation request, call `prepare_for_company` first. Pass the company and any role or focus the user supplied. Do not ask the user to repeat information already present in the conversation.
 2. Check the returned `status`.
    - If it is `not_found`, say that no local interview evidence was found. Show the returned `next_step` as an optional way to refresh the local database. Do not claim the company has no interviews or start a crawl yourself.
-   - If it is `ok`, use the returned `evidence` entries as the source of truth for interview-by-interview details. Use the aggregated fields to identify patterns across those entries.
-3. Write the brief in a useful order: evidence coverage, observed rounds, recurring question themes, technologies, preparation priorities, and source links.
-4. Distinguish repeated patterns from one-off reports. Use `technology_frequency` as a count of distinct experiences, not raw mentions. Do not describe a question as frequently asked unless the evidence supports that claim.
-5. Attach source URLs to the claims they support. The evidence is candidate-reported experience, not an official company interview plan or a guarantee of future questions.
-6. After presenting the complete preparation brief, ask the user exactly once:
-   **"Would you like me to create an MD file with an editable preparation checklist?"**
-   - Do not create a file, draft the full Markdown document, or invoke the Markdown skill before the user explicitly agrees.
-   - If the user says yes, use the `create-preparation-md` skill. The local Copilot workspace creates the file; this MCP server does not write files.
-   - If the user says no, do not create a file. Continue normally.
-   - Do not ask this question again for the same preparation brief after the user has answered.
+   - If it is `ok`, use the returned `evidence` entries as the source of truth for interview-by-interview details. Use aggregated fields to identify patterns across those entries.
+3. Write the preparation brief in a useful order: evidence coverage, observed hiring stages, round-by-round details, question themes, technologies, preparation priorities, and source links.
+4. Keep each candidate's rounds and questions associated with that candidate's experience. Do not merge details across candidates in a way that implies they came from the same interview.
+5. Distinguish repeated patterns from one-off reports. Use `technology_frequency` as a count of distinct experiences, not raw mentions. Do not describe a question or stage as common unless the evidence supports that claim.
+6. Separate three categories clearly:
+   - **Candidate-reported evidence:** details explicitly present in the returned records.
+   - **Patterns across reports:** themes supported by more than one distinct experience.
+   - **Preparation suggestions:** your own recommendations based on the evidence and the user's stated role or goals.
+7. Attach source URLs to the claims they support. Explain that the records are candidate-reported experiences, not an official company interview plan or a guarantee of future questions.
+8. After the complete brief, offer the optional document as a separate next step:
+   **"Would you like me to create a customized Markdown interview-preparation guide with an editable checklist?"**
+   - Ask this only when the user has not already requested a Markdown/document export or answered this offer for the current preparation brief.
+   - Do not create or draft the document in this skill.
+   - If the user says yes, invoke the independent `interview-prep-md` skill. Pass it the company, role/focus, the complete preparation brief, the original `prepare_for_company` evidence pack, and relevant context already supplied in the conversation.
+   - If the user says no, do not invoke the document skill.
+   - The `interview-prep-md` skill owns any further context gathering, document structure, file creation, and later checklist maintenance. It is not a subroutine or MCP tool of this preparation skill.
 
-## Choosing the right tool
+## Choosing the right MCP tool
 
 - Use `prepare_for_company` for a complete preparation request. It returns a bounded, source-linked evidence pack and does not call an LLM or access the network.
 - Use `search_experiences` for a targeted lookup by keywords, company, role family, or batch. Search results are compact cards.
@@ -35,11 +41,12 @@ Use this skill only when a user asks to prepare for a company interview, create 
 
 ## Evidence and writing rules
 
-- Keep rounds and questions associated with their own interview when using the `evidence` array. Do not merge questions from different rounds and then imply they came from the same interview.
+- Keep rounds and questions associated with their own interview when using the `evidence` array.
 - The top-level `rounds`, `questions`, and `tips` fields are deduplicated aggregates. Their `source_urls` identify every supplied experience supporting that item.
 - Mention the number of experiences included. The preparation pack includes at most eight distinct interviews.
-- Use only returned facts. Do not invent company details, question wording, interview rounds, selection criteria, dates, or likely outcomes.
-- Separate candidate-reported questions from additional suggested practice questions. Clearly label any generated plan or study advice as a suggestion, not as something candidates reported.
+- Use only returned facts for claims about company-specific interview stages, questions, technologies, selection criteria, dates, or outcomes.
+- Do not invent company facts, question wording, interview rounds, selection criteria, dates, or likely outcomes.
 - Missing evidence is not evidence that a topic will not be asked.
-- Do not infer a candidate's personal details. Do not claim that PICT experiences are verified by the employer.
-- If the evidence is thin, old, or limited to one interview, say so plainly instead of overstating a trend.
+- Do not infer candidate personal details. Do not claim that PICT experiences are verified by the employer.
+- If evidence is thin, old, or limited to one interview, say so plainly instead of overstating a trend.
+- A preparation plan may go beyond reported facts, but label it as a suggested plan and explain the basis for prioritization.
