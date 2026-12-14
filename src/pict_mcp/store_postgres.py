@@ -23,8 +23,8 @@ def _as_datetime(value: datetime | str | None) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
-def _serialize_page(row: dict[str, Any]) -> dict[str, Any]:
-    for field in ("first_seen_at", "last_checked_at", "last_changed_at"):
+def _serialize_timestamps(row: dict[str, Any], *fields: str) -> dict[str, Any]:
+    for field in fields:
         value = row.get(field)
         if isinstance(value, datetime):
             row[field] = value.isoformat()
@@ -144,7 +144,7 @@ class PostgresStore:
             "select * from public.pages where url = %s",
             (canonicalize_url(url),),
         ).fetchone()
-        return _serialize_page(dict(row)) if row else None
+        return _serialize_timestamps(dict(row), "first_seen_at", "last_checked_at", "last_changed_at") if row else None
 
     def all_page_urls(self) -> list[str]:
         rows = self.conn.execute("select url from public.pages order by url").fetchall()
@@ -439,5 +439,5 @@ class PostgresStore:
             "experience_count": int(count),
             "pages_by_status": self.page_counts(),
             "last_crawl_at": last.isoformat() if last else None,
-            "last_run": dict(run) if run else None,
+            "last_run": _serialize_timestamps(dict(run), "started_at", "completed_at") if run else None,
         }
