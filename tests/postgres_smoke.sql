@@ -35,7 +35,8 @@ declare
         'public.list_interview_companies(integer)'::regprocedure,
         'public.count_company_interviews(text)'::regprocedure,
         'public.get_company_interviews(text,integer,integer)'::regprocedure,
-        'public.get_pict_data_status()'::regprocedure
+        'public.get_pict_data_status()'::regprocedure,
+        'public.reserve_company_refresh(text,uuid)'::regprocedure
     ];
 begin
     foreach fn in array protected_functions loop
@@ -108,6 +109,7 @@ declare
     v_rows integer;
     v_status jsonb;
     v_experience jsonb;
+    v_requester uuid;
 begin
     select count(*) into v_rows
       from public.search_interviews('deadlocks', 'Acme Engineering', 'sde', '2027', 10);
@@ -147,6 +149,34 @@ begin
     end if;
     if (v_experience -> 'data_json') ? 'comments' then
         raise exception 'public projection leaked comments';
+    end if;
+
+    if public.reserve_company_refresh('Acme Engineering', '00000000-0000-0000-0000-000000000001') <> 'already_indexed' then
+        raise exception 'refresh reserved for an indexed company';
+    end if;
+    if public.reserve_company_refresh('Amazon', '00000000-0000-0000-0000-000000000001') <> 'reserved' then
+        raise exception 'refresh was not reserved for an absent company';
+    end if;
+    if public.reserve_company_refresh('Amazon!', '00000000-0000-0000-0000-000000000002') <> 'recently_requested' then
+        raise exception 'refresh reservation did not deduplicate requests across users';
+    end if;
+    if public.reserve_company_refresh('PhonePe', '00000000-0000-0000-0000-000000000001') <> 'reserved' then
+        raise exception 'the second request should fit the per-user budget';
+    end if;
+    if public.reserve_company_refresh('Barclays', '00000000-0000-0000-0000-000000000001') <> 'reserved' then
+        raise exception 'the third request should fit the per-user budget';
+    end if;
+    if public.reserve_company_refresh('Nvidia', '00000000-0000-0000-0000-000000000001') <> 'limit_reached' then
+        raise exception 'refresh reservation did not enforce the per-user budget';
+    end if;
+    for request_number in 2..10 loop
+        v_requester := ('00000000-0000-0000-0000-' || lpad(request_number::text, 12, '0'))::uuid;
+        if public.reserve_company_refresh('Unindexed Company ' || request_number, v_requester) <> 'reserved' then
+            raise exception 'the request should fit the shared budget';
+        end if;
+    end loop;
+    if public.reserve_company_refresh('Nvidia', '00000000-0000-0000-0000-000000000011') <> 'limit_reached' then
+        raise exception 'refresh reservation did not enforce the shared budget';
     end if;
 end;
 $$;

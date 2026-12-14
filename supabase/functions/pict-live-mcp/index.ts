@@ -9,6 +9,7 @@ import { registerPictTools } from './tools.ts';
 import { renderOAuthConsentPage } from './oauth-consent.ts';
 import { readOAuthAccessTokenClaims } from './auth-claims.ts';
 import { isOriginAllowed, parseAllowedOrigins } from './origin-policy.ts';
+import { createCompanyRefresh } from './company-refresh.ts';
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL');
 
@@ -45,6 +46,7 @@ const buckets = new Map<string, { count: number; resetAt: number }>();
 const WINDOW_MS = 60_000;
 const USER_LIMIT = 60;
 const MAX_BODY_BYTES = 256 * 1024;
+const refreshDispatchToken = Deno.env.get('PICT_REFRESH_GITHUB_TOKEN');
 if (!supabaseUrl || !supabaseAnonKey || !supabaseServiceRoleKey) {
   throw new Error('Missing Supabase URL, publishable key, or server-only secret key.');
 }
@@ -117,7 +119,7 @@ app.all('*', async (c) => {
     auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
   });
   const server = new McpServer({ name: 'PL MCP', version: '1.1.0' });
-  registerPictTools(server, database);
+  registerPictTools(server, database, createCompanyRefresh(database, userId, refreshDispatchToken));
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
   try {

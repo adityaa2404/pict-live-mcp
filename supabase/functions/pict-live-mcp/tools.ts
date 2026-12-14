@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
+import type { CompanyRefresh } from './company-refresh.ts';
 
 type JsonObject = Record<string, unknown>;
 
@@ -288,7 +289,7 @@ async function prepareForCompany(
       company,
       closest_companies: (data ?? []).slice(0, 5).map((item: { company: string }) => item.company),
       queries_tried: queriesTried,
-      next_step: 'No local records are available. Refresh the ingestion dataset before retrying.',
+      next_step: 'No stored records are available. To request a PICT Live refresh, call search_experiences with this company before retrying this preparation pack.',
     };
   }
 
@@ -401,12 +402,12 @@ async function prepareForCompany(
   };
 }
 
-export function registerPictTools(server: McpServer, db: SupabaseClient): void {
+export function registerPictTools(server: McpServer, db: SupabaseClient, refreshCompany: CompanyRefresh): void {
   server.registerTool(
     'search_experiences',
     {
       title: 'Search interview experiences',
-      description: 'Search locally stored PICT interview experiences by keywords and optional filters.',
+      description: 'Search stored PICT interview experiences by keyword and filters. On a company miss, this can automatically queue a company-scoped PICT Live refresh. Report the refresh status and retry after ingestion finishes.',
       inputSchema: {
         query: z.string().default(''),
         company: z.string().optional(),
@@ -416,7 +417,9 @@ export function registerPictTools(server: McpServer, db: SupabaseClient): void {
       },
     },
     async ({ query, company, role_family, batch, limit }) => {
-      const rows = await searchRows(db, query, company ?? '', limit, normalizeRoleFamily(role_family), batch ?? null);
+      const companyName = company?.trim() ?? '';
+      const rows = await searchRows(db, query, companyName, limit, normalizeRoleFamily(role_family), batch ?? null);
+      const refresh = rows.length === 0 && companyName ? await refreshCompany(companyName) : undefined;
       return toolResult({
         count: rows.length,
         experiences: rows.map((row) => ({
@@ -429,7 +432,8 @@ export function registerPictTools(server: McpServer, db: SupabaseClient): void {
           date: row.interview_date,
           technologies: row.technologies ?? [],
         })),
-        message: rows.length ? '' : 'No records found. Call list_companies to see available data.',
+        message: rows.length ? '' : refresh?.message ?? 'No records found. Call list_companies to see available data.',
+        ...(refresh && { refresh: { company: companyName, status: refresh.status } }),
       });
     },
   );

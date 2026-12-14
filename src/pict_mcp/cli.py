@@ -28,6 +28,7 @@ async def run_crawl(
     company: str | None = None,
     *,
     require_authorization: bool = True,
+    require_unique_match: bool = False,
 ) -> dict:
     """Run the existing crawler.
 
@@ -41,7 +42,7 @@ async def run_crawl(
         try:
             async with _crawler() as crawler:
                 found = await (
-                    discover_company(crawler, settings.pict_base_url, company)
+                    discover_company(crawler, settings.pict_base_url, company, require_unique_match=require_unique_match)
                     if company else discover(crawler, settings.pict_base_url)
                 )
                 result = await crawl(
@@ -73,6 +74,7 @@ def main():
     full.add_argument("--max", type=int, default=100)
     by_company = commands.add_parser("crawl-company", help="Crawl one company's pages.")
     by_company.add_argument("company")
+    by_company.add_argument("--require-unique-match", action="store_true", help="Skip ambiguous company directory matches.")
     commands.add_parser("stats", help="Show local crawl statistics.")
     export = commands.add_parser("import-jsonl", help="Import an owner-provided JSONL export.")
     export.add_argument("path", help="Path to one Interview JSON object per line.")
@@ -94,7 +96,9 @@ def main():
     elif args.command == "crawl":
         result = asyncio.run(run_crawl(max(0, args.max)))
     else:
-        result = asyncio.run(run_crawl(settings.agent_crawl_max_pages, args.company))
+        result = asyncio.run(run_crawl(
+            settings.agent_crawl_max_pages, args.company, require_unique_match=args.require_unique_match,
+        ))
     print(json.dumps(result, indent=2))
     if result.get("failed", 0) or result.get("truncated", False):
         sys.exit(2)

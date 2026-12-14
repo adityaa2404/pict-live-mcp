@@ -1,6 +1,6 @@
 # PL MCP
 
-**PL MCP** is a source-grounded MCP service for searching and preparing from interview experiences published on PICT Live. It stores parsed interview records in SQLite or Supabase Postgres and exposes read-only tools to MCP clients.
+**PL MCP** is a source-grounded MCP service for searching and preparing from interview experiences published on PICT Live. It stores parsed interview records in SQLite or Supabase Postgres and exposes search and preparation tools to MCP clients.
 
 The repository contains two separate runtimes:
 
@@ -262,14 +262,22 @@ The redaction is best-effort pattern matching, not a complete PII detection or a
 
 ### GitHub Actions ingestion
 
-`.github/workflows/ingest-pict.yml` is triggered manually with `workflow_dispatch`. It is not scheduled.
+`.github/workflows/ingest-pict.yml` runs on demand. Leave the optional `company` input blank for bulk ingestion, or supply a company name to run the bounded company crawler.
 
 To use it, configure:
 
 - Repository variable `PICT_LIVE_CRAWL_AUTHORIZED=true`.
 - Repository secret `DATABASE_URL` with the Postgres connection string.
 
-The workflow checks the authorization variable, installs Python/Postgres/Crawl4AI dependencies, and runs `python -m pict_mcp.cli crawl --max 5000`. The worker sets concurrency to 1, request delay to 1 second, and revisit interval to 720 hours for that run. The Python CLI independently checks `PICT_CRAWL_AUTHORIZED=true`.
+The workflow checks the authorization variable and installs the Python crawler. It runs `crawl --max 5000` for a bulk job or `crawl-company` for a company refresh. Company jobs crawl up to 20 interview pages and skip ambiguous directory matches. The worker sets concurrency to 1, request delay to 1 second, and revisit interval to 720 hours. The Python CLI independently checks `PICT_CRAWL_AUTHORIZED=true`.
+
+### Enable automatic hosted company refresh
+
+1. Merge the updated ingestion workflow to `main`, configure the repository variable and secret above for source-owner-approved PICT Live ingestion, and apply the database migrations.
+2. Create a fine-grained GitHub token restricted to `adityaa2404/pict-live-mcp` with repository **Actions: Read and write**. Set it as the Supabase Edge Function secret `PICT_REFRESH_GITHUB_TOKEN`, then deploy the updated `pict-live-mcp` function. [GitHub workflow dispatch permissions](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)
+3. From the hosted MCP client, call `search_experiences` with an explicit company. When the search misses and Postgres has no records for that company, the server requests the company workflow and returns a refresh status. After **Ingest PICT Live** finishes in GitHub Actions, repeat the search. The refresh can produce zero results if PICT Live has no matching company page or interviews.
+
+The database permits at most one dispatch attempt per company, three per authenticated user, and twelve in total in a rolling 24-hour window. The server reports a refresh as queued after GitHub accepts the dispatch. Check Actions for its final outcome. A failed or unconfirmed dispatch keeps its reservation for the window so retries cannot start duplicate jobs.
 
 ## Supabase database
 
@@ -452,7 +460,7 @@ The Edge Function exposes these seven tools:
 
 | Tool | What it does |
 |---|---|
-| `search_experiences` | Full-text search with optional company, role-family and batch filters; result limit 1–50 |
+| `search_experiences` | Full-text search with optional company, role-family and batch filters; can queue a PICT Live refresh for a company absent from the dataset |
 | `get_experience` | Fetch one stored record by ID or canonical source URL |
 | `list_companies` | List stored companies and experience counts |
 | `company_overview` | Summarize up to the 50 most recent stored records for a company; optional topic filter |
@@ -460,7 +468,7 @@ The Edge Function exposes these seven tools:
 | `data_status` | Return record count, page statuses and latest successful ingestion timestamp |
 | `prepare_for_company` | Build a source-linked evidence pack from up to eight stored experiences |
 
-These tools query the Supabase database. They do not fetch live pages, run the crawler, or call an LLM. The MCP client/host is responsible for any final natural-language synthesis from the returned evidence.
+These tools query the Supabase database. The Python worker handles queued website ingestion outside the MCP request. `prepare_for_company` uses stored records, and the MCP client is responsible for any final natural-language synthesis from the returned evidence.
 
 ## Local Python MCP server
 
@@ -502,5 +510,5 @@ CI does not deploy to your Supabase project, import production records, test a l
 - The HTML parser depends on the current PICT Live page structure.
 - The JSONL importer requires records that match the current `Interview` schema.
 - There is no documented source API or webhook adapter in this repository.
-- The remote MCP runtime is read-only; ingestion is performed separately by Python.
+- The remote MCP runtime can request a refresh; Python performs ingestion separately.
 - There is no general MCP OAuth 2.1 authorization server or distributed rate limiter in the current implementation.

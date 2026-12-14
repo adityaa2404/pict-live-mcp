@@ -47,6 +47,7 @@ jobs:
         run: |
           psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres -f supabase/migrations/20261210000100_pict_interviews.sql
           psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres -f supabase/migrations/20261214000100_restrict_mcp_rpc_access.sql
+          psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres -f supabase/migrations/20261214000200_company_refresh_requests.sql
       - name: Verify private RPC access and service-role reads
         env:
           PGPASSWORD: postgres
@@ -66,5 +67,5 @@ jobs:
           deno-version: v2.x
       - name: Type-check Supabase MCP function
         run: deno check --config supabase/functions/pict-live-mcp/deno.json supabase/functions/pict-live-mcp/index.ts
-      - name: Test OAuth consent page and token claims
-        run: deno test --config supabase/functions/pict-live-mcp/deno.json supabase/functions/pict-live-mcp/oauth-consent.test.ts supabase/functions/pict-live-mcp/auth-claims.test.ts supabase/functions/pict-live-mcp/origin-policy.test.ts
+      - name: Test Edge Function behavior
+        run: deno test --config supabase/functions/pict-live-mcp/deno.json supabase/functions/pict-live-mcp/

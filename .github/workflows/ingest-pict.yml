@@ -2,13 +2,18 @@ name: Ingest PICT Live
 
 on:
   workflow_dispatch:
+    inputs:
+      company:
+        description: Optional company to refresh. Leave blank for bulk ingestion.
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 concurrency:
   group: pict-live-ingestion
-  cancel-in-progress: false
+  queue: max
 
 jobs:
   authorization:
@@ -26,7 +31,7 @@ jobs:
   ingest:
     needs: authorization
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: ${{ inputs.company != '' && 15 || 90 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -47,12 +52,23 @@ jobs:
           CRAWL_CONCURRENCY: "1"
           CRAWL_MIN_DELAY_SECONDS: "1.0"
           REVISIT_HOURS: "720"
+          PICT_COMPANY: ${{ inputs.company }}
         run: |
           if [ -z "$DATABASE_URL" ]; then
             echo "::error::Missing GitHub Actions secret DATABASE_URL"
             exit 1
           fi
-          python -m pict_mcp.cli crawl --max 5000
+          if [ -n "$PICT_COMPANY" ]; then
+            exit_code=0
+            python -m pict_mcp.cli crawl-company --require-unique-match -- "$PICT_COMPANY" || exit_code=$?
+            if [ "$exit_code" -eq 2 ]; then
+              echo "::warning::Company crawl was partial. Parsed records were saved."
+            else
+              exit "$exit_code"
+            fi
+          else
+            python -m pict_mcp.cli crawl --max 5000
+          fi
       - name: Report ingestion status
         if: always()
         env:

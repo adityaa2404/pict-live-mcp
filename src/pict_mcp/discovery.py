@@ -109,15 +109,26 @@ async def discover(crawler, base_url: str) -> DiscoveryResult:
     return result
 
 
-async def discover_company(crawler, base_url: str, company_name: str) -> DiscoveryResult:
+async def discover_company(
+    crawler, base_url: str, company_name: str, *, require_unique_match: bool = False,
+) -> DiscoveryResult:
     """Discover experience pages only for one named company."""
-    directory = await crawler.fetch(urljoin(base_url.rstrip("/") + "/", "companies"))
     wanted = slugify(company_name)
+    result = DiscoveryResult()
+    if not wanted:
+        return result
+
+    directory = await crawler.fetch(urljoin(base_url.rstrip("/") + "/", "companies"))
     entries = discover_company_entries(directory, base_url)
-    matches = [item for item in entries if item["slug"] == wanted or item["slug"].startswith(wanted)]
+    matches = [item for item in entries if item["slug"].startswith(wanted)]
     if not matches:
         matches = [item for item in entries if wanted in item["slug"]]
-    result = DiscoveryResult()
+    if require_unique_match:
+        exact = [item for item in matches if item["slug"] == wanted]
+        matches = exact or matches
+        if len(matches) != 1:
+            return result
+
     for entry in matches:
         try:
             html = await crawler.fetch(entry["url"])
