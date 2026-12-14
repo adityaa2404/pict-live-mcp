@@ -1,0 +1,104 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@font-face {
+  font-family: 'Material Symbols Outlined';
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: block;
+  src: url('/fonts/material-symbols-outlined.woff2') format('woff2');
+}
+
+.material-symbols-outlined {
+  font-family: 'Material Symbols Outlined';
+  font-feature-settings: 'liga';
+  font-style: normal;
+  text-transform: none;
+  letter-spacing: normal;
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  line-height: 1 !important;
+  box-sizing: content-box;
+  overflow: hidden;
+  white-space: nowrap;
+  direction: ltr;
+  vertical-align: middle;
+}
+[hidden] { display: none !important; }
+
+@keyframes packetFlow {
+  0% { transform: translateX(0); opacity: 0; }
+  15% { opacity: 1; }
+  85% { opacity: 1; }
+  100% { transform: translateX(52px); opacity: 0; }
+}
+@keyframes scanPulse {
+  0%, 100% { opacity: 0.45; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.18); }
+}
+.animate-packet {
+  animation: packetFlow 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.animate-packet-delay-1 {
+  animation: packetFlow 1.8s cubic-bezier(0.4, 0, 0.2, 1) 0.45s infinite;
+}
+.animate-packet-delay-2 {
+  animation: packetFlow 1.8s cubic-bezier(0.4, 0, 0.2, 1) 0.9s infinite;
+}
+.animate-scan-dot {
+  animation: scanPulse 1.6s ease-in-out infinite;
+}
+
+@keyframes spinSlow {
+  to { transform: rotate(360deg); }
+}
+
+.animate-spin-slow {
+  animation: spinSlow 1.1s linear infinite;
+}
+
+@keyframes scroll-project-notice {
+  to { transform: translateX(-50%); }
+}
+
+.project-ticker {
+  display: flex;
+  align-items: center;
+  width: max-content;
+  min-width: 200%;
+  white-space: nowrap;
+  animation: scroll-project-notice 32s linear infinite;
+}
+
+.project-ticker > span {
+  flex: 1 0 auto;
+  padding-inline: 1rem 3rem;
+}
+
+.project-notice-dialog::backdrop {
+  background: rgb(0 0 0 / 75%);
+}
+
+body:has(.project-notice-dialog[open]) {
+  overflow: hidden;
+}
+
+#top, #stack, #pipeline, #query {
+  scroll-margin-top: 6rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .project-ticker {
+    display: none;
+  }
+
+  .animate-packet,
+  .animate-packet-delay-1,
+  .animate-packet-delay-2,
+  .animate-scan-dot,
+  .animate-spin-slow {
+    animation: none;
+  }
+}

@@ -1,231 +1,506 @@
-# PICT Interview Agent (MCP)
+# PL MCP
 
-A lean MCP server that stores PICT interview experiences in SQLite, crawls pict.live with Crawl4AI only, and exposes seven focused tools. The preparation tool returns local evidence for the client model to summarize.
+**PL MCP** is a source-grounded MCP service for searching and preparing from interview experiences published on PICT Live. It stores parsed interview records in SQLite or Supabase Postgres and exposes read-only tools to MCP clients.
 
-This rebuild replaces the old multi-source implementation. PICT is the only source. The old full implementation is preserved on the legacy/full-version branch.
+The repository contains two separate runtimes:
 
-## Design rules
+- **Python ingestion and local MCP:** discovers and parses PICT Live interview pages, imports JSONL exports, and provides a local FastMCP server.
+- **Supabase Edge MCP:** serves the records already stored in Postgres through a stateless Streamable HTTP MCP endpoint. It does not crawl the website or call an LLM.
 
-1. The MCP server answers questions from SQLite. Full crawls run from a CLI.
-2. SQLite is the source of truth for parsed records, FTS search, and seen-state.
-3. Crawl4AI is the only page-fetching implementation.
-4. MCP tools are small, bounded, and documented through their docstrings.
-5. The MCP preparation tool is deterministic; the client model writes the final brief.
-6. Missing source values stay null. Answers cite source URLs.
-7. Redis is optional and used only as a shared seen-state mirror.
+The current data model covers interview-experience pages under `/single/<slug>`. It does not model placement statistics, placement-year tables, job listings, feeds, or standalone company profiles.
+
+## Project status
+
+The repository includes a Supabase migration, a Deno Edge Function, Python ingestion code, and GitHub Actions workflows.
+
+The CI workflow validates the migration against a temporary PostgreSQL 17 service, runs the Python tests and type-checks the Deno function. A successful CI run does **not** prove that a linked Supabase project has applied the migration, that the Edge Function is deployed, that production data has been imported, or that a complete MCP client session has been tested against the hosted endpoint.
+
+The Supabase project is connected to this GitHub repository. The exact automatic-branching and production-deployment options are configured in the Supabase Dashboard, not recorded in this repository; see [Supabase GitHub integration](https://supabase.com/docs/guides/deployment/branching/github-integration).
 
 ## Architecture
 
-Offline ingestion:
+```text
+                         PICT Live
+                            |
+             sitemap / companies / single pages
+                            |
+                            v
+                  Python ingestion runtime
+                Crawl4AI + HTML parser
+                            |
+                Interview validation/model
+                            |
+                   SQLite or Postgres
+                            |
+              Supabase Postgres tables/RPCs
+                            |
+                            v
+                Deno Supabase Edge Function
+              MCP Streamable HTTP transport
+                            |
+                            v
+                      MCP clients
 
-    python -m pict_mcp.cli crawl
-      -> discovery.py (sitemap + company directory)
-      -> crawler.py (Crawl4AI)
-      -> parser.py (HTML -> Interview)
-      -> ingest.py (one page at a time)
-      -> store.py (SQLite + FTS5 + seen-state)
+  Alternative import path:
+  Owner-provided JSONL export -> Pydantic validation -> same store
+```
 
-Online MCP server:
+Ingestion and MCP serving are separate operations. The crawler/importer writes records to the configured store. The remote Edge Function only reads stored records through Postgres RPCs.
 
-    VS Code / ChatGPT -> server.py (FastMCP: stdio or HTTP)
-      -> 6 database tools + prepare_for_company
-      -> prep.py -> SQLite evidence pack
+## Repository structure
 
-The server does not call an LLM or access the network during tool requests. The client model writes the final preparation brief.
+```text
+src/pict_mcp/
+  config.py              Environment-based application settings
+  crawler.py             Crawl4AI browser lifecycle, host checks and pacing
+  discovery.py            Sitemap and company-directory discovery
+  parser.py               HTML-to-Interview parser
+  parser_helpers.py       Article metadata parsing helpers
+  models.py               Pydantic interview and round models
+  ingest.py               Fetch, parse and persist discovered pages
+  ingest_export.py        JSONL validation, redaction and import
+  cli.py                  Crawl, import and status commands
+  store.py                SQLite/Postgres store selection
+  store_core.py           SQLite persistence
+  store_queries.py        SQLite read queries
+  store_postgres.py       PostgreSQL persistence and queries
+  seen.py                 SQLite/Postgres/optional Redis crawl state
+  analytics.py            Company overview and comparison logic
+  prep.py                 Deterministic company evidence-pack builder
+  server.py               Local Python FastMCP server and eight local tools
 
-## Project layout
+.github/skills/
+  guardrails.md                      Shared policy for all Copilot skills
+  find-company-experiences/SKILL.md  Search first; crawl once on a raw-search miss
+  prepare-for-company/SKILL.md       Build source-grounded preparation briefs; offer optional export
+  interview-prep-md/SKILL.md         Create a customized Markdown prep guide and checklist
 
-    pyproject.toml
-    requirements.txt
-    .env.example
-    data/                         # local database, gitignored
-    src/pict_mcp/
-      config.py
-      models.py
-      parser.py
-      parser_helpers.py
-      discovery.py
-      crawler.py
-      store.py
-      store_core.py
-      store_queries.py
-      store_utils.py
-      seen.py
-      ingest.py
-      cli.py
-      analytics.py
-      agent/
-        llm.py
-        checkpointing.py
-        graph.py
-      server.py
-    eval/
-      questions.yaml
-      run_eval.py
-    tests/
+supabase/
+  config.toml
+  migrations/
+    20261210000100_pict_interviews.sql
+    20261214000100_restrict_mcp_rpc_access.sql
+  functions/
+    pict-live-mcp/
+      deno.json
+      index.ts             Edge Function, OAuth gate and HTTP transport
+      auth-claims.ts       Verified OAuth-only token claim validator
+      auth-claims.test.ts  OAuth token-claim gate tests
+      oauth-consent.ts     Browser login and OAuth approval page
+      oauth-consent.test.ts Consent page security/behavior tests
+      tools.ts             Seven remote MCP tools
 
-## SQLite model
+tests/                     Python and Postgres smoke tests
+.github/workflows/
+  ci.yml                   Python/Postgres tests and Deno type-check
+  ingest-pict.yml          Manual ingestion workflow
+  deploy-supabase-staging.yml
+                           Optional manual staging deployment
+.env.example
+pyproject.toml
+requirements.txt
+```
 
-The database defaults to data/pict.sqlite.
+## Supported interview record
 
-- pages stores canonical URL, discovered/parsed/rejected/failed status, content hash, failure count, last error, and first/last/changed timestamps.
-- experiences stores one complete Interview JSON record per source URL plus company, role, batch, and branch fields.
-- exp_fts is an FTS5 virtual table over company, role, technologies, questions, rounds, and tips.
+The Pydantic `Interview` model contains:
 
-FTS queries are tokenized and quoted before being passed to SQLite. Search results are compact cards; get_experience returns the full stored record without a network request. Content hashes distinguish created, unchanged, and updated records.
-
-The parser retains the existing PICT article-template handling, including current /single/ articles that do not use an h1. Personal profile, email, and CGPA extraction are not part of this product.
-
-## Crawling and discovery
-
-Crawl4AI is the only network fetcher. One AsyncWebCrawler is reused per run. The wrapper enforces:
-- HTTP(S) URLs on the configured PICT host only;
-- configurable concurrency (default 2);
-- minimum spacing between request starts (default 0.5 seconds);
-- Crawl4AI robots.txt checking and an identifying User-Agent;
-- bounded retries, stopping early for non-retryable 4xx responses.
-
-Discovery checks sitemap.xml and sitemap indexes first, then /companies and each company page for /single/ links. Company cards' advertised interview counts are retained so the CLI can report expected-versus-found coverage. Sitemap omissions do not prevent company-page discovery.
-
-Each parsed page is persisted immediately, so a stopped run keeps completed work. A rerun prioritizes newly discovered pages, retryable failures/rejections, and then stale parsed pages after the revisit interval. Failed/rejected pages are retried up to three times in normal full-site runs. An explicitly requested company crawl can revisit that company's pages.
-
-Robots behaviour must be checked against the installed Crawl4AI version and the site's current policy before increasing crawl rates. Do not bypass robots.txt or increase concurrency simply to improve a benchmark.
-
-## Seen-state and Redis
-
-SqliteSeenStore is the default and uses the pages table. RedisSeenStore is optional: one Redis hash per URL plus one set of URL keys, containing page state only. Searchable interview data always stays in SQLite.
-
-Use SQLite alone on a local laptop. Redis is useful when multiple crawler processes need shared seen-state or a deployment has ephemeral disk. Install the extra with:
-
-    pip install -e ".[redis]"
-
-The SQLite database still needs persistent storage.
-
-## Setup and CLI
-
-    python -m venv .venv
-    # Windows PowerShell:
-    .venv\Scripts\Activate.ps1
-    # macOS/Linux:
-    source .venv/bin/activate
-
-    pip install -r requirements.txt
-    pip install -e ".[dev]"
-    crawl4ai-setup
-    # Windows: Copy-Item .env.example .env
-    # macOS/Linux: cp .env.example .env
-
-Run:
-
-    python -m pict_mcp.cli crawl --max 100
-    python -m pict_mcp.cli crawl-company "Zensar"
-    python -m pict_mcp.cli stats
-
-The server never performs a full crawl. The CLI is the normal ingestion entry point.
-
-## MCP tools
-
-Exactly seven tools are exposed:
-
-| Tool | Purpose |
+| Field | Description |
 |---|---|
-| search_experiences | Search compact cards by query, company, role family, and batch. |
-| get_experience | Retrieve full stored data by id or URL, optionally selecting sections. |
-| list_companies | List companies and local experience counts. |
-| company_overview | Aggregate company interview data; reports the exact stored count and the scope of its recent-record sample. |
-| compare_companies | Compare two companies using each company's recent-record sample and expose the sampling scope. |
-| data_status | Show experience count, page states, and latest crawl timestamp. |
-| prepare_for_company | Return aggregated evidence plus per-interview rounds, questions, and source links from local SQLite records. |
+| `id` | Record identifier |
+| `source_url` | Source interview page URL |
+| `company` | Company name |
+| `role`, `location` | Role and location, when parsed |
+| `date`, `published_at` | Interview and publication dates, when available |
+| `batch`, `branch`, `mode` | Candidate/interview metadata, when available |
+| `rounds` | Round number, name, duration, description and questions |
+| `technologies` | Technology/skill strings found by the parser |
+| `questions`, `tips` | Extracted questions and tips |
+| `reads` | Read count, when present |
 
-All seven tools read local SQLite data. prepare_for_company returns a compact evidence pack; it does not crawl or call a model.
+Not every source page contains every field. Missing information remains absent; the parser does not infer it.
 
-Run the stdio server:
+The parser does not collect author/byline names. The current model does not define candidate email or CGPA fields. Comment content is not part of the public remote data: the JSONL importer drops incoming `comments`, and the Postgres read RPCs remove the `comments` key from returned payloads.
 
-    python -m pict_mcp.server
+## Requirements
 
-For local HTTP testing set MCP_TRANSPORT=http in .env, then run the same command. Set MCP_AUTH_TOKEN to a long random secret; clients must send it as a Bearer token. When binding HOST to a non-loopback interface, startup refuses to proceed without the token. FastMCP's static token verifier is a lightweight personal-development safeguard, not production authentication: do not expose it to untrusted users. For public hosting, configure a proper OAuth/JWT verifier and apply TLS, rate limiting, and access controls at a trusted reverse proxy.
+- Python 3.11 or later.
+- Supabase CLI for database and Edge Function operations.
+- Deno 2 for local Edge Function checks.
+- Docker for running the local Supabase stack.
 
-VS Code MCP configuration example (replace the command with the path to your environment's Python executable):
+## Local Python setup
 
-    {
-      "servers": {
-        "pict-interviews": {
-          "type": "stdio",
-          "command": "PATH_TO_VENV_PYTHON",
-          "args": ["-m", "pict_mcp.server"]
-        }
-      }
-    }
+Create and activate a virtual environment:
 
-For ChatGPT, use an HTTP deployment only after checking the current custom-connector availability and authentication requirements for the account.
+```bash
+python -m venv .venv
+```
 
-## Client-side preparation
+Windows PowerShell:
 
-For a direct interview-preparation request, call `prepare_for_company` with the company and any supplied role or focus. The tool searches local SQLite only and returns at most eight experiences. Its `evidence` array keeps each experience's role, batch, date, rounds, round-level questions, top-level questions, technologies, tips, and source URL together. The aggregate `rounds`, `questions`, and `tips` fields are deduplicated and retain all supporting source URLs. `technology_frequency` counts distinct experiences, not repeated mentions inside one record.
+```powershell
+.venv\Scripts\Activate.ps1
+```
 
-The skill at `.github/skills/prepare-for-company/SKILL.md` guides Copilot on tool selection, evidence attribution, handling missing data, and writing a grounded preparation brief. It explicitly distinguishes candidate-reported experiences from official or guaranteed interview questions.
+macOS/Linux:
 
-`company_overview` reports the exact total in `experience_count`, but analyzes at most the 50 most recent records. `records_analyzed`, `company_records_analyzed`, and `is_sampled` make that scope explicit. `compare_companies` inherits the same scope in each company result.
+```bash
+source .venv/bin/activate
+```
 
-## Retained LangGraph experiment (not used by the MCP server)
+Install the project, test dependencies and Postgres driver:
 
-The agent/ implementation and the evaluation script are retained for reference. The active prepare_for_company tool does not import or call them.
+```bash
+python -m pip install --upgrade pip
+pip install -e ".[dev,postgres]"
+crawl4ai-setup
+```
 
+Optional extras:
 
-The graph performs:
+```bash
+pip install -e ".[redis]"   # Redis crawl-state mirror
+pip install -e ".[agent]"   # Retained LangGraph experiment
+```
 
-    plan -> retrieve -> grade
-                     | enough -> synthesize -> end
-                     | retry  -> rewrite -> retrieve
-                     | crawl  -> crawl company -> retrieve
-                     | give_up -> honest no-data result -> end
-
-The state tracks company, role, focus, queries, hits, retrieval attempts, whether a crawl ran, verdict, trace, and brief. Retrieval is capped at three attempts. At most one company-specific crawl is allowed, capped at 20 pages and 60 seconds. The graph grades evidence with deterministic rules; it does not ask a small LLM to judge whether evidence is sufficient.
-
-If an LLM provider and model are configured, LangChain structured output creates a Pydantic Brief. The prompt restricts content to supplied records and returned source URLs are filtered to those records. With no LLM configured, the agent still searches, rewrites, crawls within its bounds, and returns grouped source evidence.
-
-Ollama is a separate application, not installed by requirements.txt. langchain-ollama is the Python integration; install and run Ollama separately and pull a model before setting LLM_PROVIDER=ollama and LLM_MODEL. Other providers require their own LangChain integration package.
-
-Each agent invocation gets a unique thread id and a SQLite LangGraph checkpointer.
+The optional LangGraph extra is not required by the normal ingestion commands, local FastMCP tools, or the Deno Edge Function.
 
 ## Configuration
 
-| Setting | Default | Purpose |
+Copy `.env.example` to `.env` and set only the values needed for the selected workflow. Do not commit `.env`, database passwords, access tokens, or Supabase secrets.
+
+| Variable | Default | Purpose |
 |---|---|---|
-| PICT_BASE_URL | https://www.pict.live | Source host |
-| CRAWL_USER_AGENT | PICTInterviewMCPBot/0.1 | Crawler identity |
-| CRAWL_CONCURRENCY | 2 | Maximum concurrent fetches |
-| CRAWL_MIN_DELAY_SECONDS | 0.5 | Spacing between requests |
-| CRAWL_TIMEOUT_MS | 30000 | Per-page timeout |
-| REVISIT_HOURS | 24 | Revisit interval |
-| DB_PATH | data/pict.sqlite | SQLite file |
-| REDIS_URL | unset | Optional shared seen-state |
-| MCP_TRANSPORT | stdio | stdio or http |
-| HOST | 127.0.0.1 | HTTP bind host |
-| PORT | 8000 | HTTP port |
-| MCP_AUTH_TOKEN | unset | Optional bearer token; required for non-loopback HTTP bind |
+| `PICT_BASE_URL` | `https://www.pict.live` | Crawl target |
+| `DB_PATH` | `data/pict.sqlite` | SQLite database path |
+| `DATABASE_URL` | Unset | When set, Python uses PostgreSQL instead of SQLite |
+| `CRAWL_USER_AGENT` | Project user agent | Browser crawler user agent |
+| `CRAWL_CONCURRENCY` | `2` | Maximum concurrent page fetches |
+| `CRAWL_MIN_DELAY_SECONDS` | `0.5` | Minimum delay between fetch starts |
+| `CRAWL_TIMEOUT_MS` | `30000` | Page timeout |
+| `REVISIT_HOURS` | `24` | Revisit interval for successfully parsed pages |
+| `PICT_CRAWL_AUTHORIZED` | Unset/false | Required only for manual bulk CLI crawling; automatic company-scoped MCP refresh does not require this flag |
+| `REDIS_URL` | Unset | Optional Redis mirror for crawl seen-state |
+| `MCP_TRANSPORT` | `stdio` | Local Python FastMCP transport |
+| `MCP_AUTH_TOKEN` | Unset | Static token for the optional local HTTP FastMCP mode |
+| `HOST`, `PORT` | `127.0.0.1`, `8000` | Local HTTP bind address and port |
 
+`REDIS_URL` is used for crawl seen-state. It is not the remote MCP search database or a replacement for Postgres.
 
-## Tests and evaluation
+### Select a storage backend
 
-Run offline unit tests:
+**SQLite (default):**
 
-    pytest -q
+Leave `DATABASE_URL` unset. The Python tools and ingestion commands use `DB_PATH`.
 
-Tests cover parser fixtures, URL discovery/canonicalization, content-hash upserts, FTS search, seen-state, analytics totals and sampling scope, prep-pack aggregation and per-interview evidence, import isolation, MCP tool invocation, and exposed input-schema constraints. They do not crawl the live site.
+**Supabase Postgres:**
 
-The fixed 11-question set is in eval/questions.yaml. After filling the local database, run:
+Set `DATABASE_URL` to a Postgres connection string for the Supabase project. The Python ingestion process connects directly to Postgres using this credential. For GitHub-hosted runners, use the Session Pooler connection string when the runner cannot use the direct IPv6 endpoint. Keep this credential in a secret store.
 
-    python -m eval.run_eval
+```env
+DATABASE_URL=postgresql://postgres.<project-ref>:<password>@<pooler-host>:5432/postgres
+```
 
-The report compares plain-search and agent hit rates and includes source counts, average trace steps, and the number of questions that needed a crawl. Do not commit a hit-rate claim until the evaluation has run against a populated, reproducible database.
+URL-encode special characters in the password. Never put this connection string in frontend code or Edge Function secrets.
 
-## Migration and removed components
+## Ingestion
 
-This branch is a clean rebuild from main; the old application remains on legacy/full-version. Removed from the new runtime: Placed-27, personal-profile tools, multiple Redis stores, Upstash Search, the custom crawl frontier/lease system, the httpx-first fetch path, hand-managed browser/session code, page/query caches, the server-hosted local LLM, and the fixed crawl LangGraph pipeline. The old .mcp.json with local machine paths is not included.
+### Crawl PICT Live
 
-Before production use, verify visible article extraction, robots.txt failure behaviour, SQLite FTS5 availability, and the installed FastMCP transport/endpoint. Ask pict.live's owners for permission before public hosting, keep source links in responses, protect hosted endpoints, persist the database, and avoid collecting unnecessary candidate personal details.
+The repository owner has confirmed permission for this crawler and its company-scoped discovery workflow. For raw company-experience discovery, the local `find-company-experiences` Copilot skill automatically attempts one company-scoped refresh after the local search (and conditional typo correction, when needed) still returns no matches. It never asks the end user for confirmation. The MCP refresh does not require a separate environment opt-in; the crawler's same-site restrictions, robots handling, request pacing, timeouts, concurrency and page cap remain enforced. Manual bulk CLI crawling remains opt-in. No scheduled crawler is configured in this repository.
 
-## Resume framing
+Set the following in the worker environment or local `.env`:
 
-Only make claims you have actually measured. The active server provides seven FastMCP tools, including deterministic, source-linked interview evidence packs for client-side preparation.
+```env
+PICT_CRAWL_AUTHORIZED=true
+```
+
+Then run:
+
+```bash
+python -m pict_mcp.cli crawl --max 5000
+python -m pict_mcp.cli stats
+```
+
+To crawl one company:
+
+```bash
+python -m pict_mcp.cli crawl-company "Company Name"
+```
+
+The crawler implementation:
+
+- Uses Crawl4AI with a headless Chromium browser.
+- Starts discovery from `sitemap.xml` and the `/companies` directory.
+- Follows same-host links to `/single/` interview pages.
+- Checks `robots.txt` through Crawl4AI's `check_robots_txt` option.
+- Applies a configurable concurrency limit, minimum request delay, page timeout and retry attempts.
+- Stores page status and content hashes so later runs can skip recently checked pages and revisit changed/eligible pages.
+
+The discovery/parser logic is specific to the current PICT Live page structure. It should be rechecked when that site changes.
+
+### Import a JSONL export
+
+The alternative import path accepts one JSON object per line. Each object must validate against the `Interview` model.
+
+```bash
+python -m pict_mcp.cli import-jsonl ./approved-export.jsonl
+python -m pict_mcp.cli stats
+```
+
+The importer:
+
+- Validates each line with Pydantic.
+- Drops the `comments` field.
+- Applies regex-based redaction for email addresses and Indian mobile-number patterns in string values.
+- Limits an individual JSONL line to 2 MB.
+- Commits records independently so an interrupted import can be rerun.
+- Reports validation failures by line number without printing the record contents, and exits non-zero when rows fail.
+
+The redaction is best-effort pattern matching, not a complete PII detection or anonymization system.
+
+### GitHub Actions ingestion
+
+`.github/workflows/ingest-pict.yml` is triggered manually with `workflow_dispatch`. It is not scheduled.
+
+To use it, configure:
+
+- Repository variable `PICT_LIVE_CRAWL_AUTHORIZED=true`.
+- Repository secret `DATABASE_URL` with the Postgres connection string.
+
+The workflow checks the authorization variable, installs Python/Postgres/Crawl4AI dependencies, and runs `python -m pict_mcp.cli crawl --max 5000`. The worker sets concurrency to 1, request delay to 1 second, and revisit interval to 720 hours for that run. The Python CLI independently checks `PICT_CRAWL_AUTHORIZED=true`.
+
+## Supabase database
+
+The migration in `supabase/migrations/` creates:
+
+- `public.pages`: canonical URL, parse status, content hash, failure count, last error and timestamps.
+- `public.interviews`: normalized company/role/date fields and the structured interview JSON.
+- `public.crawl_runs`: ingestion run status, timestamps and summary counters.
+
+The migration adds a generated PostgreSQL full-text search vector and GIN indexes, plus `pg_trgm` support and a company-name index for fuzzy matching.
+
+### Database access model
+
+The migration enables Row Level Security and revokes direct table access from `anon` and `authenticated`. The six interview-data read RPCs are executable only by Supabase's `service_role`; execution is revoked from `PUBLIC`, `anon` and `authenticated`. Default function privileges are also tightened so newly created public-schema functions do not become callable by API roles automatically.
+
+The remote MCP Edge Function is the only application path to those RPCs:
+
+1. It validates the caller's Supabase Auth access token using the publishable/anon key.
+2. It creates a separate database client with the server-only `service_role` key.
+3. It executes the read RPCs through that privileged client. The caller's JWT is not forwarded to Postgres.
+
+Direct RPC calls through the Data API fail for both unauthenticated (`anon`) and signed-in (`authenticated`) callers. The RPCs return sanitized projections; returned interview JSON excludes `comments`. The service-role key bypasses RLS, so it must remain inside the Edge Function environment and must never be sent to a browser, MCP client, repository, or log.
+
+The Python ingestion worker uses its separately managed `DATABASE_URL` credential to write records. The Edge Function does not receive the database password. The MCP gate verifies the JWT and requires Supabase's OAuth `client_id` claim, so a normal email/password or magic-link session token cannot be used to bypass the MCP OAuth consent flow. Any user can create their own Supabase Auth account when signups are enabled, then authorize a registered MCP client; a separate per-user email/ID allowlist is not implemented.
+
+## Supabase and GitHub integration
+
+The `supabase/` directory is at the repository root. In the Supabase GitHub integration, the repository **Working directory** should therefore be `.`.
+
+The GitHub integration and the repository's GitHub Actions workflows are separate deployment mechanisms:
+
+- Supabase watches repository commits, branches and pull requests after the integration is enabled.
+- If **Automatic branching** is enabled, GitHub branches can be paired with Supabase preview branches. The preview database is built from committed migrations; production database contents are not copied into a preview branch.
+- If **Deploy to production** is enabled, pushes/merges to the configured production branch can apply migrations and deploy Edge Functions declared in `supabase/config.toml`.
+- These switches are controlled in the Supabase Dashboard. Their state cannot be determined from this repository alone.
+
+See the [Supabase GitHub integration guide](https://supabase.com/docs/guides/deployment/branching/github-integration) for the integration behavior and setup options.
+
+### Optional browser-origin allowlist
+
+The Deno function does not require `MCP_ALLOWED_ORIGINS` for native or server-to-server MCP clients. Requests without an `Origin` header may connect normally, but MCP operations still require a valid Supabase OAuth access token.
+
+When a browser-based client needs direct access, set `MCP_ALLOWED_ORIGINS` as a Supabase Edge Function secret to a comma-separated list of exact HTTP(S) origins, with no path or trailing slash. Requests carrying an unlisted `Origin` header receive HTTP 403; allowed browser origins receive CORS headers. Wildcard origins are rejected.
+
+```bash
+supabase secrets set "MCP_ALLOWED_ORIGINS=https://your-frontend.example" --remote=<project-ref> --yes
+```
+
+Supabase provides `SUPABASE_URL`, `SUPABASE_ANON_KEY` / `SUPABASE_PUBLISHABLE_KEYS`, and `SUPABASE_SERVICE_ROLE_KEY` / `SUPABASE_SECRET_KEYS` to hosted Edge Functions by default. The code supports the legacy single-key variables and the newer JSON key dictionaries (using the `default` key when present). You do not need to copy the service-role/secret key into GitHub Actions or set it manually. It bypasses RLS and must remain server-side.
+
+### Choose one deployment path per target
+
+**Path A — Supabase GitHub integration**
+
+Use this when the Supabase integration is configured to create preview branches and/or deploy to the production branch. Commit migrations and Edge Function source under `supabase/`; Supabase runs its branching/deployment workflow according to the Dashboard options. Do not also run the manual deployment workflow against the same project/branch for the same commit.
+
+**Path B — Manual staging workflow**
+
+The repository also contains `.github/workflows/deploy-supabase-staging.yml`. This is an alternative staging deployment to the GitHub Environment named `pl-mcp`. It:
+
+1. Applies pending Supabase migrations. Auth OAuth settings are configured once through the Supabase Dashboard; the workflow deliberately does not run `supabase config push` because that command requires unrelated broad configuration-read permissions on scoped PATs.
+3. Sets the optional `MCP_ALLOWED_ORIGINS` Edge Function secret when a non-empty GitHub Environment variable is configured, and removes a stale value when it is unset.
+4. Deploys `pict-live-mcp`.
+5. Checks health, protected-resource metadata, OAuth authorization-server discovery, the consent UI and the unauthenticated OAuth challenge.
+
+Configure these GitHub Environment values before running it:
+
+| Type | Name | Purpose |
+|---|---|---|
+| Secret | `SUPABASE_ACCESS_TOKEN` | Supabase personal access token |
+| Secret | `SUPABASE_DB_URL` | Full shared Session pooler URI from Supabase Connect; session mode, IPv4, port 5432 (contains DB password) |
+
+Copy the complete URI from the **Shared pooler** connection-string field (use the copy icon beside the URI, not the individual connection parameters). Replace the password placeholder before saving it as a GitHub secret. Percent-encode reserved characters in the password. The workflow validates that the parsed host is the pooler host, the username is `postgres.<project-ref>`, the port is `5432`, and the database is `postgres`; it never prints the URI or password.
+| Variable | `SUPABASE_PROJECT_REF` | 20-character Supabase project ref |
+| Variable (optional) | `MCP_ALLOWED_ORIGINS` | Exact allowed browser origins; omit for origin-less native/server-to-server clients |
+
+For branch-only staging, create and push an explicit tag matching `staging-deploy-*` from the reviewed feature-branch commit. This triggers only the staging deployment workflow; ordinary feature-branch pushes do not deploy. The **Run workflow** button becomes available after the workflow is merged into the default branch. Do not use both this manual workflow and the Supabase GitHub integration to deploy the same target/commit.
+
+### Manual CLI commands
+
+For local/manual administration, install the [Supabase CLI](https://supabase.com/docs/guides/cli) and authenticate:
+
+```bash
+supabase login
+supabase link --project-ref <project-ref>
+supabase config push --remote=<project-ref> --yes
+supabase db push --remote
+supabase secrets set "MCP_ALLOWED_ORIGINS=https://your-frontend.example" --remote=<project-ref> --yes
+supabase functions deploy pict-live-mcp --remote=<project-ref> --use-api --yes
+```
+
+Review the target project and migration diff before applying migrations to a hosted database. Supabase CLI's `--remote` target syntax is documented in the [CLI reference](https://supabase.com/docs/reference/cli/supabase-db-remote).
+
+## Remote MCP endpoint
+
+After the Edge Function is deployed, its HTTP endpoint is:
+
+```text
+https://<project-ref>.supabase.co/functions/v1/pict-live-mcp
+```
+
+The function uses the MCP TypeScript SDK and a stateless Streamable HTTP transport. It creates the MCP server and transport for each request; it does not rely on in-memory MCP sessions.
+
+### OAuth 2.1 authentication
+
+The remote MCP endpoint uses Supabase Auth as its OAuth 2.1 authorization server. The Edge Function uses `@supabase/server`'s `withOAuthProtectedResource` wrapper to publish OAuth Protected Resource Metadata at:
+
+```text
+https://<project-ref>.supabase.co/functions/v1/pict-live-mcp/oauth-protected-resource
+```
+
+Unauthenticated MCP requests receive HTTP 401 with a `WWW-Authenticate` challenge that points MCP clients to this metadata. The client discovers the Supabase authorization server, registers through Dynamic Client Registration, and runs the Authorization Code + PKCE flow. Supabase issues and refreshes the access tokens. The Edge Function verifies the JWT and requires its OAuth `client_id` claim before accepting MCP requests; ordinary Supabase user-session tokens without that claim are rejected.
+
+After authentication, the Edge Function executes database RPCs with its server-only `service_role` key. The user's token is not forwarded to Postgres. The service-role key is never returned to the browser consent page or MCP client.
+
+#### Configure Supabase Auth once
+
+The OAuth and self-service registration settings are version-controlled in `supabase/config.toml`:
+
+```toml
+[auth]
+enable_signup = true
+
+[auth.oauth_server]
+enabled = true
+authorization_url_path = "/functions/v1/pict-live-mcp/oauth/consent"
+allow_dynamic_registration = true
+```
+
+Configure Supabase Auth once in the Dashboard before the first deployment. Under **Authentication → Settings**, enable new user signups and the email provider. Under **Authentication → OAuth Server**, enable OAuth 2.1 and Dynamic Client Registration, and set the Authorization Path to `/functions/v1/pict-live-mcp/oauth/consent`. The staging workflow intentionally does not run `supabase config push`: the CLI reads unrelated database, storage, realtime and infrastructure configuration when comparing remote config, which requires broader PAT permissions than this deployment needs. The consent screen still requires a signed-in user to explicitly approve each MCP client.
+
+In **Authentication → URL Configuration**, Supabase Auth combines the Site URL with the OAuth Authorization Path. For the current Edge Function-hosted consent page, the Site URL must therefore be:
+
+```text
+https://<project-ref>.supabase.co
+```
+
+The consent page calls `signInWithOtp` with the current page URL, including the per-request `authorization_id` query parameter. Add this globstar Redirect URL so the dynamic query string is allowed:
+
+```text
+https://<project-ref>.supabase.co/functions/v1/pict-live-mcp/oauth/consent**
+```
+
+Changing the Site URL can affect other Auth email redirects in the project. Check any existing app before changing it. If the project already uses a separate website as its Site URL, do not change it blindly: host the consent page at that existing origin plus the configured Authorization Path, and update `authorization_url_path` and the redirect allow-list to match. Supabase supports `**` as a globstar in general Auth redirect URL patterns; this is separate from OAuth client redirect URIs, which require exact matches.
+
+The consent page supports public self-service registration and sign-in. New users can create an account with email/password (with password confirmation) or request an email link; the email-link flow uses `shouldCreateUser: true`, so it creates an account when needed. Existing users can sign in using either method. When email confirmation is enabled, the user confirms the address and returns to the pending authorization request before approving the MCP client. The page shows the OAuth client name, redirect destination and requested scopes, and requires an explicit Approve or Deny action. No admin invitation or pre-created account is required.
+
+Supabase OAuth 2.1 Server is currently documented as beta. For production OAuth use, Supabase recommends asymmetric JWT signing keys (RS256 or ES256); evaluate that change in the project's JWT Signing Keys settings before production rollout.
+
+#### Connect from VS Code
+
+Add the hosted endpoint to `.vscode/mcp.json` (or VS Code's MCP Servers UI):
+
+```json
+{
+  "servers": {
+    "pict-live": {
+      "type": "http",
+      "url": "https://<project-ref>.supabase.co/functions/v1/pict-live-mcp"
+    }
+  }
+}
+```
+
+No bearer token or OAuth client ID is hardcoded in this file. On the first connection, VS Code should receive the 401 challenge, open the browser authorization flow, and keep the resulting OAuth credentials in its own credential storage.
+
+The Supabase gateway JWT check is disabled for this function so that `/health` and OAuth discovery/consent routes can be public. The `withOAuthProtectedResource` middleware publishes RFC 9728 metadata and adds the `WWW-Authenticate` challenge. The application itself protects MCP routes, verifies Supabase JWT claims, and requires an OAuth `client_id`. Requests carrying an `Origin` header are accepted only when that exact origin is listed in the optional `MCP_ALLOWED_ORIGINS` allowlist. Requests without an `Origin` header are supported for native and server-to-server clients, but MCP routes still require OAuth authentication.
+
+### Operational limits in the current implementation
+
+- The per-user throttle is 60 requests per 60-second window in a function process. It is in-memory and is not a distributed rate limiter across Edge Function instances.
+- The 256 KiB request check uses the declared `Content-Length` header. It is not a streaming body-size enforcement mechanism for requests that omit that header.
+- Email/mobile redaction is regex-based and best effort.
+- Database read RPCs are restricted to `service_role`; direct `anon` and `authenticated` calls are denied.
+- The OAuth flow has not yet been validated end-to-end with a real VS Code MCP client against a deployed Supabase project.
+
+## Remote MCP tools
+
+The Edge Function exposes these seven tools:
+
+| Tool | What it does |
+|---|---|
+| `search_experiences` | Full-text search with optional company, role-family and batch filters; result limit 1–50 |
+| `get_experience` | Fetch one stored record by ID or canonical source URL |
+| `list_companies` | List stored companies and experience counts |
+| `company_overview` | Summarize up to the 50 most recent stored records for a company; optional topic filter |
+| `compare_companies` | Compare two companies using their stored recent interview records |
+| `data_status` | Return record count, page statuses and latest successful ingestion timestamp |
+| `prepare_for_company` | Build a source-linked evidence pack from up to eight stored experiences |
+
+These tools query the Supabase database. They do not fetch live pages, run the crawler, or call an LLM. The MCP client/host is responsible for any final natural-language synthesis from the returned evidence.
+
+## Local Python MCP server
+
+Run the Python FastMCP server:
+
+```bash
+python -m pict_mcp.server
+```
+
+It uses SQLite by default or Supabase Postgres when `DATABASE_URL` is set. The default transport is `stdio`, intended for a local MCP client. The optional HTTP transport is configured with `MCP_TRANSPORT=http`; when exposing it beyond loopback, configure `MCP_AUTH_TOKEN` and use TLS at the hosting layer.
+
+The local Python server exposes eight tools: seven local search/read/analytics tools and `crawl_company`. The company-scoped crawl tool reuses the existing Python discovery, Crawl4AI, parser and persistence pipeline. It runs automatically when the raw-search skill needs a refresh; it does not require a separate environment opt-in or user confirmation. Its page count is capped by `AGENT_CRAWL_MAX_PAGES` (maximum 20), and it retains same-site, robots, pacing and timeout safeguards. Manual bulk CLI crawling remains protected by `PICT_CRAWL_AUTHORIZED`. It does not call an LLM.
+
+All three Copilot skills follow the shared policy in `.github/skills/guardrails.md`. For raw company experience lookups, the `find-company-experiences` skill searches local records first. If the typed company name looks misspelled, it calls `list_companies` to find an obvious canonical spelling (for example, "pgonepe" to "PhonePe") and retries with that name. If the name looks correctly spelled, it skips the company list. Whenever the resolved local search is still empty, it immediately attempts one company-scoped refresh and searches again. It never asks for crawl confirmation, uses the automatic MCP refresh path without a manual opt-in flag, and does not expose configuration details. The separate `prepare-for-company` skill is reserved for preparation briefs; if no local evidence exists, it does not crawl and continues with clearly labeled role-based guidance. After presenting a brief, it offers an optional Markdown export. If the user agrees, Copilot activates the independent `interview-prep-md` skill, which gathers the assessment/interview date and preparation level and creates a customized workspace document with an editable checklist. The document skill does not add an MCP tool or write through the server.
+
+## Tests
+
+Run the Python test suite:
+
+```bash
+pytest -q
+```
+
+The GitHub Actions CI workflow performs the following checks:
+
+1. Starts a temporary PostgreSQL 17 service.
+2. Creates Supabase-style `anon`, `authenticated` and `service_role` roles for migration validation.
+3. Applies the schema migration and the RPC-access restriction migration.
+4. Runs SQL smoke tests proving direct `anon` and `authenticated` RPC calls are denied while `service_role` can read the sanitized records.
+5. Runs Python unit and Postgres integration tests.
+6. Runs `deno check` for the Edge Function and Deno tests for the OAuth consent page, OAuth-only token-claim validator, and origin policy.
+
+CI does not deploy to your Supabase project, import production records, test a live crawl, configure Supabase Auth users/providers, or prove full remote MCP client compatibility.
+
+## Known scope boundaries
+
+- Only PICT Live `/single/*` interview-experience records are modeled.
+- Placement statistics, placement-year tables, feeds, job listings and company profiles are not separate supported datasets.
+- The HTML parser depends on the current PICT Live page structure.
+- The JSONL importer requires records that match the current `Interview` schema.
+- There is no documented source API or webhook adapter in this repository.
+- The remote MCP runtime is read-only; ingestion is performed separately by Python.
+- There is no general MCP OAuth 2.1 authorization server or distributed rate limiter in the current implementation.

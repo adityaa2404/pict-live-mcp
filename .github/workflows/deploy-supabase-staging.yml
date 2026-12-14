@@ -1,0 +1,157 @@
+name: Deploy Supabase Staging
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'staging-deploy-*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-staging-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Apply migrations and deploy MCP
+    runs-on: ubuntu-latest
+    environment: pl-mcp
+    permissions:
+      contents: read
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+      MCP_ALLOWED_ORIGINS: ${{ vars.MCP_ALLOWED_ORIGINS }}
+    steps:
+      - name: Check out selected ref
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@3c2f5e2ae34c34e428e8e206e2c4d21fa2d20fbf
+        with:
+          version: latest
+
+      - name: Validate staging configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in SUPABASE_ACCESS_TOKEN SUPABASE_DB_URL SUPABASE_PROJECT_REF; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing required GitHub Environment secret/variable: $name"
+              exit 1
+            fi
+          done
+          if [[ ! "$SUPABASE_PROJECT_REF" =~ ^[a-z0-9]{20}$ ]]; then
+            echo "::error::SUPABASE_PROJECT_REF must be a 20-character Supabase project ref."
+            exit 1
+          fi
+          python3 - <<'PY'
+          import os
+          import sys
+          from urllib.parse import urlsplit
+
+          raw_url = os.environ["SUPABASE_DB_URL"]
+          project_ref = os.environ["SUPABASE_PROJECT_REF"]
+
+          try:
+              parsed = urlsplit(raw_url)
+              valid = (
+                  parsed.scheme in ("postgres", "postgresql")
+                  and parsed.hostname is not None
+                  and parsed.hostname.endswith(".pooler.supabase.com")
+                  and parsed.port == 5432
+                  and parsed.path == "/postgres"
+                  and parsed.username == f"postgres.{project_ref}"
+                  and bool(parsed.password)
+                  and parsed.query == ""
+                  and parsed.fragment == ""
+              )
+          except ValueError:
+              valid = False
+              parsed = None
+
+          if not valid:
+              host = parsed.hostname if parsed and parsed.hostname else "(unreadable)"
+              print(
+                  "::error::SUPABASE_DB_URL is not a valid Supabase shared Session pooler URI. "
+                  "Expected username postgres.<project-ref>, host ending in .pooler.supabase.com, "
+                  "port 5432, and database /postgres. "
+                  f"Parsed host: {host}"
+              )
+              sys.exit(1)
+          print("Session pooler URI validated (host and connection parameters only; credentials hidden).")
+          PY
+
+      # Auth OAuth settings are configured once in the Supabase Dashboard.
+      # Avoid "supabase config push" here: its config-read API requires broad
+      # unrelated scopes (including database/config reads) on scoped PATs.
+
+      - name: Preview pending database migrations
+        run: supabase db push --remote="$SUPABASE_DB_URL" --dry-run
+
+      - name: Apply reviewed database migrations
+        run: supabase db push --remote="$SUPABASE_DB_URL" --yes
+
+      - name: Configure the optional Edge Function CORS allowlist
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "${MCP_ALLOWED_ORIGINS//[[:space:]]/}" ]]; then
+            supabase secrets set "MCP_ALLOWED_ORIGINS=$MCP_ALLOWED_ORIGINS" --remote="$SUPABASE_PROJECT_REF" --yes
+          else
+            existing_secrets="$(supabase secrets list --remote="$SUPABASE_PROJECT_REF")"
+            if grep -q 'MCP_ALLOWED_ORIGINS' <<< "$existing_secrets"; then
+              supabase secrets unset MCP_ALLOWED_ORIGINS --remote="$SUPABASE_PROJECT_REF" --yes
+            fi
+          fi
+
+      - name: Deploy Streamable HTTP MCP Edge Function
+        run: supabase functions deploy pict-live-mcp --remote="$SUPABASE_PROJECT_REF" --use-api --yes
+
+      - name: Verify health, OAuth discovery, consent UI and authentication challenge
+        shell: bash
+        run: |
+          set -euo pipefail
+          endpoint="https://${SUPABASE_PROJECT_REF}.supabase.co/functions/v1/pict-live-mcp"
+          health="$(curl --fail --silent --show-error "$endpoint/health")"
+          echo "$health" | grep -q '"status":"ok"'
+
+          metadata="$(curl --fail --silent --show-error "$endpoint/oauth-protected-resource")"
+          echo "$metadata" | grep -q 'authorization_servers'
+          echo "$metadata" | grep -q "https://${SUPABASE_PROJECT_REF}.supabase.co/auth/v1"
+
+          auth_metadata="$(curl --fail --silent --show-error "https://${SUPABASE_PROJECT_REF}.supabase.co/.well-known/oauth-authorization-server/auth/v1")"
+          echo "$auth_metadata" | grep -q '/auth/v1/oauth/authorize'
+          echo "$auth_metadata" | grep -q '/auth/v1/oauth/token'
+          echo "$auth_metadata" | grep -q '/auth/v1/oauth/clients/register'
+
+          consent_status="$(curl --silent --show-error --output /tmp/mcp-consent.html --write-out '%{http_code}' \
+            "$endpoint/oauth/consent?authorization_id=deployment-smoke")"
+          if [ "$consent_status" != "200" ]; then
+            echo "::error::Expected the OAuth consent route to return 200; got $consent_status."
+            cat /tmp/mcp-consent.html
+            exit 1
+          fi
+          grep -q 'Review access request' /tmp/mcp-consent.html
+          grep -q 'approveAuthorization' /tmp/mcp-consent.html
+
+          status="$(curl --silent --show-error --dump-header /tmp/mcp-auth-headers --output /tmp/mcp-auth-response --write-out '%{http_code}' \
+            --request POST "$endpoint" \
+            --header 'content-type: application/json' \
+            --data '{}')"
+          if [ "$status" != "401" ]; then
+            echo "::error::Expected an unauthenticated MCP request to return 401; got $status."
+            cat /tmp/mcp-auth-response
+            exit 1
+          fi
+          if ! grep -qi '^www-authenticate: Bearer .*resource_metadata=' /tmp/mcp-auth-headers; then
+            echo "::error::Expected a WWW-Authenticate OAuth resource-metadata challenge."
+            cat /tmp/mcp-auth-headers
+            exit 1
+          fi
+          echo "Health, OAuth discovery and consent UI are live; unauthenticated MCP access returns an OAuth challenge."

@@ -50,6 +50,29 @@ class SqliteSeenStore:
         return [row[0] for row in self.store.conn.execute("SELECT url FROM pages")]
 
 
+class PostgresSeenStore:
+    """Seen-state adapter for the Postgres ingestion store."""
+
+    def __init__(self, store):
+        self.store = store
+
+    def get(self, url: str) -> PageState | None:
+        row = self.store.get_page(url)
+        if not row:
+            return None
+        for field in ("first_seen_at", "last_checked_at", "last_changed_at"):
+            value = row.get(field)
+            if isinstance(value, datetime):
+                row[field] = value.isoformat()
+        return PageState(**row)
+
+    def put(self, state: PageState) -> None:
+        self.store.put_page_state(state)
+
+    def all_urls(self) -> Iterable[str]:
+        return self.store.all_page_urls()
+
+
 class RedisSeenStore:
     """Optional Redis mirror: a hash per URL and one set of URL hashes."""
 
@@ -83,9 +106,13 @@ class RedisSeenStore:
         return values
 
 
-def make_seen_store(store: Store, redis_url: str | None = None) -> SeenStore:
+def make_seen_store(store, redis_url: str | None = None) -> SeenStore:
     selected_url = redis_url if redis_url is not None else (os.getenv("REDIS_URL") or None)
-    return RedisSeenStore(selected_url) if selected_url else SqliteSeenStore(store)
+    if selected_url:
+        return RedisSeenStore(selected_url)
+    if hasattr(store, "put_page_state"):
+        return PostgresSeenStore(store)
+    return SqliteSeenStore(store)
 
 
 def should_crawl(page: PageState | None, now: datetime | None = None,

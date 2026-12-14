@@ -16,6 +16,7 @@ class Settings:
     crawl_timeout_ms: int = 30_000
     revisit_hours: int = 24
     db_path: str = "data/pict.sqlite"
+    database_url: str | None = None
     redis_url: str | None = None
     mcp_transport: str = "stdio"
     mcp_auth_token: str | None = None
@@ -37,6 +38,7 @@ class Settings:
             crawl_timeout_ms=max(1_000, int(os.getenv("CRAWL_TIMEOUT_MS", "30000"))),
             revisit_hours=max(1, int(os.getenv("REVISIT_HOURS", "24"))),
             db_path=os.getenv("DB_PATH", "data/pict.sqlite"),
+            database_url=os.getenv("DATABASE_URL") or None,
             redis_url=os.getenv("REDIS_URL") or None,
             mcp_transport=os.getenv("MCP_TRANSPORT", "stdio").casefold(),
             mcp_auth_token=os.getenv("MCP_AUTH_TOKEN") or None,

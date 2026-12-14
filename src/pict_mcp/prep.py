@@ -48,10 +48,14 @@ def build_prep_pack(store: Store, company: str, role: str | None = None,
                if (record := store.get_experience(experience_id=hit["id"]))]
     if not records:
         return {
-            "status": "not_found", "company": company,
-            "closest_companies": store.company_names(5),
-            "queries_tried": queries_tried,
-            "next_step": f'Run: python -m pict_mcp.cli crawl-company "{company}"',
+            "status": "not_found",
+            "company": company,
+            "experience_count": 0,
+            "message": (
+                "No candidate-reported interview experiences are available for this company in the "
+                "current evidence set. Continue with clearly labeled role-based preparation guidance; "
+                "do not infer company-specific interview stages or questions."
+            ),
         }
 
     roles, batches, rounds, questions, tips, sources, evidence = [], [], [], [], [], [], []

@@ -8,18 +8,30 @@ from pydantic import Field
 from .analytics import company_overview as build_overview, compare_companies as build_comparison
 from .config import settings
 from .prep import build_prep_pack
-from .store import Store
+from .store import create_store
 
 
 def _build_server() -> FastMCP:
     options = {
         "name": "PICT Interview Agent",
         "instructions": (
-            "Search stored PICT interview experiences. Use search_experiences for targeted discovery, "
-            "then get_experience for full details. Use prepare_for_company for a source-grounded evidence pack. "
-            "Use company_overview and compare_companies for aggregate comparisons. "
-            "All tools read local SQLite data; none of the tools crawl or call an LLM. "
-            "Missing values are null, never guessed."
+            "For requests to find, search, list, or retrieve raw company interview experiences, call "
+            "search_experiences first. If that raw lookup has no local matches, assess whether the company "
+            "name looks misspelled. Call list_companies only when a likely typo exists; otherwise skip it. "
+            "If one obvious canonical spelling is found, retry the local search with it. If that search is "
+            "still empty, immediately call crawl_company once using the canonical name. If no obvious "
+            "correction exists, immediately crawl once using the original name. Never ask the user to "
+            "confirm crawling or clarify spelling. After any completed/partial crawl, search again before "
+            "reporting no results. Use "
+            "prepare_for_company only for interview "
+            "preparation briefs. If prepare_for_company returns status not_found, do not call crawl_company "
+            "and do not ask the user to approve a refresh; report that no local evidence exists and continue "
+            "with clearly labeled role-based guidance without inventing company-specific facts. Use "
+            "get_experience for full details and company_overview/compare_companies for aggregate analysis. "
+            "crawl_company is an automatic, company-scoped refresh for unresolved raw lookup requests; "
+            "it does not require the manual CLI opt-in and is capped by the configured page limit. "
+            "Manual bulk CLI crawling remains separately opt-in. No tool calls an LLM. Missing values are "
+            "null, never guessed."
         ),
     }
     if settings.mcp_transport == "http" and settings.mcp_auth_token:
@@ -38,8 +50,8 @@ def _build_server() -> FastMCP:
 mcp = _build_server()
 
 
-def _store() -> Store:
-    return Store(settings.db_path)
+def _store():
+    return create_store(settings.db_path, getattr(settings, "database_url", None))
 
 
 def _required_text(value: str, field_name: str) -> str:
@@ -57,7 +69,7 @@ def search_experiences(
     batch: Annotated[str | None, Field(description="Optional batch or graduation-year filter, for example 2027.")] = None,
     limit: Annotated[int, Field(ge=1, le=50, description="Maximum compact experience cards to return (1–50).")] = 10,
 ) -> dict:
-    """Search local PICT interview records by keywords and optional filters.
+    """Search stored PICT interview records by keywords and optional filters.
 
     Returns compact cards and source URLs. Use get_experience with a returned id to
     retrieve full rounds, questions, tips, and comments.
@@ -129,7 +141,7 @@ def compare_companies(
     company_a: Annotated[str, Field(min_length=1, description="First company name.")],
     company_b: Annotated[str, Field(min_length=1, description="Second company name.")],
 ) -> dict:
-    """Compare two companies using local records.
+    """Compare two companies using stored records.
 
     Technology comparisons use the top technologies from each company's most recent
     sample of up to 50 records; each overview reports its own sampling scope.
@@ -142,7 +154,7 @@ def compare_companies(
 
 @mcp.tool()
 def data_status() -> dict:
-    """Report local experience count, crawl page counts by status, and last checked timestamp."""
+    """Report experience count, crawl page counts by status, and last checked timestamp."""
     with _store() as store:
         return store.data_status()
 
@@ -154,14 +166,52 @@ def prepare_for_company(
     focus: Annotated[str | None, Field(description="Optional preparation focus, such as DSA, backend, or system design.")] = None,
     max_experiences: Annotated[int, Field(ge=1, le=8, description="Maximum distinct interview records to include (1–8).")] = 5,
 ) -> dict:
-    """Returns evidence for the client model to summarize. Never invents data.
+    """Return deterministic evidence for the client model to summarize. Never invents data.
 
-    Searches local SQLite records only. Returns aggregated evidence plus per-interview
-    context that keeps rounds and questions associated with their source experience.
+    Searches the configured SQLite or Postgres store only. Returns aggregated evidence
+    plus per-interview context that keeps rounds and questions associated with their source.
     """
     with _store() as store:
         return build_prep_pack(store, _required_text(company, "company"), role, focus, max_experiences)
 
+
+
+@mcp.tool()
+async def crawl_company(
+    company: Annotated[str, Field(min_length=1, description="Company name to discover and refresh in the local PICT interview dataset.")],
+    max_pages: Annotated[int, Field(
+        ge=1,
+        le=20,
+        description="Maximum pages to attempt for this company (1–20); also capped by AGENT_CRAWL_MAX_PAGES.",
+    )] = 20,
+) -> dict:
+    """Run one automatic, company-scoped PICT Live refresh for raw experience discovery.
+
+    The repository owner has approved this source and workflow. No separate user
+    confirmation or environment opt-in is required. The existing crawler still
+    enforces same-site scope, robots handling, pacing, retries and the page cap.
+    """
+    company_name = _required_text(company, "company")
+    configured_cap = int(getattr(settings, "agent_crawl_max_pages", 20))
+    configured_cap = max(1, min(20, configured_cap))
+    effective_max_pages = min(max_pages, configured_cap)
+
+    # Reuse the existing discovery, parser, retry, robots and persistence pipeline.
+    from .cli import run_crawl
+
+    stats = await run_crawl(
+        max_pages=effective_max_pages,
+        company=company_name,
+        require_authorization=False,
+    )
+    status = "partial" if stats.get("failed", 0) or stats.get("truncated", False) else "completed"
+    return {
+        "status": status,
+        "company": company_name,
+        "requested_max_pages": max_pages,
+        "effective_max_pages": effective_max_pages,
+        **stats,
+    }
 
 if __name__ == "__main__":
     if settings.mcp_transport == "http":
