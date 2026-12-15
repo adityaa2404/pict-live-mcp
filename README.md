@@ -1,6 +1,6 @@
 # PL MCP
 
-> **A non-commercial educational project.** PL MCP is an independent, hosted MCP service for learning and interview preparation with reports from pict.live. We own none of the interview data or original content. All credit goes to the owners and developers of pict.live and the contributors who posted their interview experiences. The content belongs to its original rights holders.
+> **An educational hobby project.** PL MCP is an independent, hosted MCP service for learning and interview preparation with reports from pict.live. We own none of the interview data or original content. All credit goes to the owners and developers of pict.live and the contributors who posted their interview experiences. The content belongs to its original rights holders.
 
 Use PL MCP to find PICT Live interview experiences, compare companies, and build source-linked interview prep in your MCP client.
 
@@ -119,4 +119,4 @@ GitHub Actions checks the Python worker, database migrations, and hosted MCP ser
 
 ## Disclaimer
 
-> **A non-commercial educational project.** PL MCP is an independent, hosted MCP service for learning and interview preparation with reports from pict.live. We own none of the interview data or original content. All credit goes to the owners and developers of pict.live and the contributors who posted their interview experiences. The content belongs to its original rights holders.
+> **An educational hobby project.** PL MCP is an independent, hosted MCP service for learning and interview preparation with reports from pict.live. We own none of the interview data or original content. All credit goes to the owners and developers of pict.live and the contributors who posted their interview experiences. The content belongs to its original rights holders.

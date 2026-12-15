@@ -1,6 +1,6 @@
 # PL MCP frontend
 
-This React frontend serves the homepage and consent screen for [PL MCP](https://pict-live-mcp.vercel.app/), a hosted, non-commercial educational service.
+This React frontend serves the homepage and consent screen for [PL MCP](https://pict-live-mcp.vercel.app/), a hosted educational project.
 
 The homepage shows how to connect an MCP client. During connection, Supabase Auth handles email sign-in or signup. The consent screen displays the requested access and returns the user to the MCP client after approval.
 
