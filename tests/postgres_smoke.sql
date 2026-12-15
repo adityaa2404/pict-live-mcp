@@ -36,7 +36,10 @@ declare
         'public.count_company_interviews(text)'::regprocedure,
         'public.get_company_interviews(text,integer,integer)'::regprocedure,
         'public.get_pict_data_status()'::regprocedure,
-        'public.reserve_company_refresh(text,uuid)'::regprocedure
+        'public.reserve_company_refresh(text,uuid)'::regprocedure,
+        'public.reserve_company_refresh(text,uuid,boolean)'::regprocedure,
+        'public.record_company_refresh_run(text,uuid,bigint)'::regprocedure,
+        'public.get_company_refresh_run(text)'::regprocedure
     ];
 begin
     foreach fn in array protected_functions loop
@@ -154,6 +157,16 @@ begin
     if public.reserve_company_refresh('Acme Engineering', '00000000-0000-0000-0000-000000000001') <> 'already_indexed' then
         raise exception 'refresh reserved for an indexed company';
     end if;
+    if public.reserve_company_refresh('Acme Engineering', '00000000-0000-0000-0000-000000000002', true) <> 'reserved' then
+        raise exception 'an explicit refresh should allow an indexed company';
+    end if;
+    if public.reserve_company_refresh('Acme Engineering', '00000000-0000-0000-0000-000000000003', true) <> 'recently_requested' then
+        raise exception 'an explicit refresh bypassed the shared company cooldown';
+    end if;
+    perform public.record_company_refresh_run('Acme Engineering', '00000000-0000-0000-0000-000000000002', 123);
+    if public.get_company_refresh_run('Acme Engineering') is distinct from 123::bigint then
+        raise exception 'the workflow run ID was not recorded';
+    end if;
     if public.reserve_company_refresh('Amazon', '00000000-0000-0000-0000-000000000001') <> 'reserved' then
         raise exception 'refresh was not reserved for an absent company';
     end if;
@@ -169,13 +182,13 @@ begin
     if public.reserve_company_refresh('Nvidia', '00000000-0000-0000-0000-000000000001') <> 'limit_reached' then
         raise exception 'refresh reservation did not enforce the per-user budget';
     end if;
-    for request_number in 2..10 loop
+    for request_number in 2..9 loop
         v_requester := ('00000000-0000-0000-0000-' || lpad(request_number::text, 12, '0'))::uuid;
         if public.reserve_company_refresh('Unindexed Company ' || request_number, v_requester) <> 'reserved' then
             raise exception 'the request should fit the shared budget';
         end if;
     end loop;
-    if public.reserve_company_refresh('Nvidia', '00000000-0000-0000-0000-000000000011') <> 'limit_reached' then
+    if public.reserve_company_refresh('Nvidia', '00000000-0000-0000-0000-000000000011', true) <> 'limit_reached' then
         raise exception 'refresh reservation did not enforce the shared budget';
     end if;
 end;

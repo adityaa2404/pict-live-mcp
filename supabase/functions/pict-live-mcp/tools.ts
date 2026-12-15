@@ -419,7 +419,7 @@ export function registerPictTools(server: McpServer, db: SupabaseClient, refresh
     async ({ query, company, role_family, batch, limit }) => {
       const companyName = company?.trim() ?? '';
       const rows = await searchRows(db, query, companyName, limit, normalizeRoleFamily(role_family), batch ?? null);
-      const refresh = rows.length === 0 && companyName ? await refreshCompany(companyName) : undefined;
+      const refresh = rows.length === 0 && companyName ? await refreshCompany.request(companyName) : undefined;
       return toolResult({
         count: rows.length,
         experiences: rows.map((row) => ({
@@ -433,9 +433,34 @@ export function registerPictTools(server: McpServer, db: SupabaseClient, refresh
           technologies: row.technologies ?? [],
         })),
         message: rows.length ? '' : refresh?.message ?? 'No records found. Call list_companies to see available data.',
-        ...(refresh && { refresh: { company: companyName, status: refresh.status } }),
+        ...(refresh && { refresh: { company: companyName, status: refresh.status, workflow_run_id: refresh.workflow_run_id } }),
       });
     },
+  );
+
+  server.registerTool(
+    'request_company_refresh',
+    {
+      title: 'Request a newer company crawl',
+      description: 'Queue one bounded PICT Live refresh, including for an indexed company. Use only when the user asks again for newer or additional reports after a stored search. For the first request, search existing records. A queued run does not guarantee new records.',
+      inputSchema: {
+        company: z.string().trim().min(1).max(120),
+        repeated_request: z.literal(true).describe('Confirm the user asked again for newer or additional reports after the existing search.'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    },
+    async ({ company }) => toolResult({ company, ...await refreshCompany.request(company, true) }),
+  );
+
+  server.registerTool(
+    'company_refresh_status',
+    {
+      title: 'Check a company refresh',
+      description: 'Check the last tracked refresh for a company. Use when a user asks whether the refresh finished. After it finishes, search again for the requested evidence. This tool never starts a crawl.',
+      inputSchema: { company: z.string().trim().min(1).max(120) },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    async ({ company }) => toolResult({ company, ...await refreshCompany.getStatus(company) }),
   );
 
   server.registerTool(

@@ -277,7 +277,7 @@ The workflow checks the authorization variable and installs the Python crawler. 
 2. Create a fine-grained GitHub token restricted to `adityaa2404/pict-live-mcp` with repository **Actions: Read and write**. Set it as the Supabase Edge Function secret `PICT_REFRESH_GITHUB_TOKEN`, then deploy the updated `pict-live-mcp` function. [GitHub workflow dispatch permissions](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)
 3. From the hosted MCP client, call `search_experiences` with an explicit company. When the search misses and Postgres has no records for that company, the server requests the company workflow and returns a refresh status. After **Ingest PICT Live** finishes in GitHub Actions, repeat the search. The refresh can produce zero results if PICT Live has no matching company page or interviews.
 
-The database permits at most one dispatch attempt per company, three per authenticated user, and twelve in total in a rolling 24-hour window. The server reports a refresh as queued after GitHub accepts the dispatch. Check Actions for its final outcome. A failed or unconfirmed dispatch keeps its reservation for the window so retries cannot start duplicate jobs.
+When a user asks again for newer or additional reports after a stored search, `request_company_refresh` can queue a bounded refresh even if the company already has records. `company_refresh_status` checks the last tracked run for the company, and the client searches again once the run finishes. Both ways to request a refresh share the same database budget of one dispatch attempt per company, three per authenticated user, and twelve in total in a rolling 24-hour window. A failed or unconfirmed dispatch keeps its reservation for the window so retries cannot start duplicate jobs.
 
 ## Supabase database
 
@@ -456,11 +456,13 @@ The Supabase gateway JWT check is disabled for this function so that `/health` a
 
 ## Remote MCP tools
 
-The Edge Function exposes these seven tools:
+The Edge Function exposes these tools:
 
 | Tool | What it does |
 |---|---|
 | `search_experiences` | Full-text search with optional company, role-family and batch filters; can queue a PICT Live refresh for a company absent from the dataset |
+| `request_company_refresh` | Queue a refresh after an explicit repeated request for newer or additional reports |
+| `company_refresh_status` | Check whether the latest tracked company refresh is pending, finished, or failed |
 | `get_experience` | Fetch one stored record by ID or canonical source URL |
 | `list_companies` | List stored companies and experience counts |
 | `company_overview` | Summarize up to the 50 most recent stored records for a company; optional topic filter |

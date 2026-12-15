@@ -15,6 +15,9 @@ def _build_server() -> FastMCP:
     options = {
         "name": "PICT Interview Agent",
         "instructions": (
+            "On a first greeting, introduce PL MCP as a way to search PICT Live interview reports, "
+            "compare companies, and build source-linked prep in the chat without copying pages. "
+            "Offer a starter question. Answer specific first requests directly. "
             "For requests to find, search, list, or retrieve raw company interview experiences, call "
             "search_experiences first. If that raw lookup has no local matches, assess whether the company "
             "name looks misspelled. Call list_companies only when a likely typo exists; otherwise skip it. "

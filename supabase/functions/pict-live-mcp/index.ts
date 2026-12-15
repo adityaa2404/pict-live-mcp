@@ -10,6 +10,7 @@ import { renderOAuthConsentPage } from './oauth-consent.ts';
 import { readOAuthAccessTokenClaims } from './auth-claims.ts';
 import { isOriginAllowed, parseAllowedOrigins } from './origin-policy.ts';
 import { createCompanyRefresh } from './company-refresh.ts';
+import { serverInstructions } from './server-instructions.ts';
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL');
 
@@ -118,7 +119,7 @@ app.all('*', async (c) => {
   const database = createClient(supabaseUrl!, supabaseServiceRoleKey!, {
     auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
   });
-  const server = new McpServer({ name: 'PL MCP', version: '1.1.0' });
+  const server = new McpServer({ name: 'PL MCP', version: '1.2.0' }, { instructions: serverInstructions });
   registerPictTools(server, database, createCompanyRefresh(database, userId, refreshDispatchToken));
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);

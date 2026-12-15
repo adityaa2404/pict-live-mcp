@@ -70,6 +70,7 @@ export default function ProjectNotice() {
             <h2 id="project-notice-title" className="font-headline text-headline-md">An educational hobby project</h2>
             <div id="project-notice-description" className="space-y-sm font-body text-body-md text-on-surface-variant">
               <p>PL MCP is an independent MCP wrapper for pict.live, built for learning and interview preparation.</p>
+              <p>Ask your AI chat for reported rounds, interview questions, or a source-linked prep plan. PL MCP brings the reports into the conversation so you can skip copying pages by hand.</p>
               <p>We own none of the interview data or original content. All credit goes to the owners and developers of pict.live and the contributors who posted their interview experiences. The content belongs to its original rights holders.</p>
             </div>
             <button type="submit" className="self-start rounded-full bg-primary px-lg py-sm font-body text-label-lg text-on-primary hover:bg-primary-container hover:text-on-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">

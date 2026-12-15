@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Brand, Footer } from './Shell';
 import ProjectNotice from './ProjectNotice';
+import { mcpEndpoint } from './config';
 
 export default function Home() {
   return (
@@ -8,6 +9,7 @@ export default function Home() {
       <Header />
       <main id="top" className="flex-1">
         <Hero />
+        <ConnectGuide />
         <Stack />
         <Pipeline />
         <Clients />
@@ -39,9 +41,9 @@ function Header() {
           </a>
         </nav>
 
-        <a href="#query" className="inline-flex items-center gap-sm bg-primary text-on-primary rounded-full px-md py-xs font-body text-label-lg hover:bg-primary-container hover:text-on-primary-container transition-colors duration-state-change">
+        <a href="#connect" className="inline-flex items-center gap-sm bg-primary text-on-primary rounded-full px-md py-xs font-body text-label-lg hover:bg-primary-container hover:text-on-primary-container transition-colors duration-state-change">
           <span className="material-symbols-outlined text-title-md" aria-hidden="true">terminal</span>
-          <span>Run Live Query</span>
+          <span>Connect PL MCP</span>
         </a>
       </div>
     </header>
@@ -64,12 +66,12 @@ function Hero() {
           </h1>
 
           <p className="font-body text-body-lg text-on-surface-variant max-w-prose text-pretty">
-            Crawl4AI discovers and parses candidate-reported rounds, questions, and tech stacks from PICT Live into Supabase—so ChatGPT and Claude cite real experiences instead of guessing.
+            Get candidate-reported PICT Live interviews in your AI chat without opening and copying every post. Find reported rounds and questions, compare companies, and turn the evidence into a prep plan with links to the original reports.
           </p>
 
           <div className="flex flex-wrap items-center gap-md">
-            <a href="#pipeline" className="inline-flex items-center justify-center gap-sm bg-primary text-on-primary rounded-full px-xl py-sm font-body text-label-lg hover:bg-primary-container hover:text-on-primary-container transition-colors duration-state-change">
-              <span>Inspect Crawl Pipeline</span>
+            <a href="#connect" className="inline-flex items-center justify-center gap-sm bg-primary text-on-primary rounded-full px-xl py-sm font-body text-label-lg hover:bg-primary-container hover:text-on-primary-container transition-colors duration-state-change">
+              <span>Get started</span>
             </a>
 
             <a href="#query" className="inline-flex items-center justify-center gap-sm bg-surface-container-lowest text-on-surface border border-outline-variant rounded-full px-xl py-sm font-body text-label-lg hover:bg-surface-container transition-colors duration-state-change">
@@ -78,29 +80,74 @@ function Hero() {
           </div>
         </div>
 
-        {/* Live MCP Protocol Preview Card */}
+        {/* MCP Protocol Preview Card */}
         <div id="query" className="min-w-0 lg:col-span-5 bg-surface-container-lowest border border-outline-variant rounded-md overflow-hidden">
           <div className="bg-surface-container-low px-lg py-sm border-b border-outline-variant flex items-center justify-between">
             <span className="font-label text-label-sm uppercase text-on-surface-variant">STREAMABLE HTTP MCP</span>
-            <span className="font-label text-label-sm uppercase text-tertiary">200 OK · GROUNDED</span>
+            <span className="font-label text-label-sm uppercase text-tertiary">EXAMPLE RESPONSE</span>
           </div>
           <div className="p-lg flex flex-col gap-md">
             <div className="bg-surface-dim border border-outline-variant rounded-sm p-md">
               <span className="font-label text-label-sm uppercase text-primary block mb-xs">CLIENT → TOOL CALL</span>
               <p className="font-label text-label-md text-on-surface break-words">
-                get_company_evidence(company=&#34;Persistent&#34;, role=&#34;Backend&#34;)
+                prepare_for_company(company=&#34;Persistent&#34;, role=&#34;Backend&#34;)
               </p>
             </div>
             <div className="bg-surface-container-low border border-outline-variant rounded-sm p-md flex flex-col gap-xs">
               <span className="font-label text-label-sm uppercase text-tertiary block">EVIDENCE RETURNED</span>
               <p className="font-body text-body-md text-on-surface">
-                4 reported rounds · 11 verified questions · Java, Spring Boot, SQL
+                  Reported rounds, interview questions, and recurring technologies
               </p>
               <span className="font-label text-label-sm text-on-surface-variant">
-                Source: pict.live/single/persistent-systems
+                Source links included with each experience
               </span>
             </div>
           </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function ConnectGuide() {
+  const [feedback, setFeedback] = useState('');
+
+  async function copyEndpoint() {
+    try {
+      await navigator.clipboard.writeText(mcpEndpoint);
+      setFeedback('MCP URL copied.');
+    } catch {
+      setFeedback('Select and copy the URL from the field.');
+    }
+  }
+
+  return (
+    <section id="connect" className="border-b border-outline-variant py-3xl">
+      <div className="max-w-7xl mx-auto px-xl grid gap-xl lg:grid-cols-2 lg:items-center">
+        <div className="flex flex-col gap-md">
+          <h2 className="font-headline text-headline-lg-mobile md:text-headline-lg">Prep right from your chat</h2>
+          <ul className="list-disc pl-lg space-y-sm font-body text-body-md text-on-surface-variant">
+            <li>Find candidate experiences by company and dig into the reported rounds.</li>
+            <li>Compare interview topics or ask for a source-linked study plan.</li>
+            <li>If the reports are older than you need, ask again for newer ones to request a refresh.</li>
+          </ul>
+          <p className="font-body text-body-md text-on-surface">
+            Try asking “Find Amazon SDE Intern experiences and show the reported rounds with sources.”
+          </p>
+        </div>
+        <div className="min-w-0 rounded-md border border-outline-variant bg-surface-container-lowest p-lg flex flex-col gap-md">
+          <h3 className="font-title text-title-lg">Connect your MCP client</h3>
+          <p className="font-body text-body-md text-on-surface-variant">
+            Add this URL as a Streamable HTTP server in your MCP client, then sign in and approve access.
+          </p>
+          <label htmlFor="mcp-server-url" className="font-label text-label-sm uppercase text-on-surface-variant">MCP server URL</label>
+          <div className="flex flex-col sm:flex-row gap-sm">
+            <input id="mcp-server-url" type="text" readOnly value={mcpEndpoint} onFocus={(event) => event.currentTarget.select()} className="min-w-0 w-full rounded-sm border border-outline-variant bg-surface-dim px-sm py-xs font-label text-label-sm text-on-surface focus:border-primary" />
+            <button type="button" onClick={copyEndpoint} className="shrink-0 rounded-full bg-primary px-md py-xs font-body text-label-lg text-on-primary hover:bg-primary-container hover:text-on-primary-container">
+              Copy MCP URL
+            </button>
+          </div>
+          <p role="status" hidden={!feedback} className="font-body text-body-md text-on-surface-variant">{feedback}</p>
         </div>
       </div>
     </section>

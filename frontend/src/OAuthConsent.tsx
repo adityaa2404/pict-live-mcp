@@ -5,11 +5,9 @@ import type { FormEvent, ReactNode } from 'react';
 import { AuthHeader, ConsentPanel, ErrorPanel, LoadingPanel, SignInPanel } from './AuthPanels';
 import type { ConsentDetails, Permission } from './AuthPanels';
 import { Footer } from './Shell';
+import { mcpEndpoint as endpoint, supabaseUrl } from './config';
 
-const DEFAULT_SUPABASE_URL = 'https://lavdkvurxelpbwpjyuht.supabase.co';
-const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL?.trim() || DEFAULT_SUPABASE_URL).replace(/\/+$/, '');
 const publicKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim();
-const endpoint = supabaseUrl + '/functions/v1/pict-live-mcp';
 
 const checkingSession = 'Checking your Supabase session and loading OAuth client details...';
 const missingId = {

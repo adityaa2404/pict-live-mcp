@@ -48,6 +48,7 @@ jobs:
           psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres -f supabase/migrations/20261210000100_pict_interviews.sql
           psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres -f supabase/migrations/20261214000100_restrict_mcp_rpc_access.sql
           psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres -f supabase/migrations/20261214000200_company_refresh_requests.sql
+          psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres -f supabase/migrations/20261215000100_explicit_company_refresh.sql
       - name: Verify private RPC access and service-role reads
         env:
           PGPASSWORD: postgres

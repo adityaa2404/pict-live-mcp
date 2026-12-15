@@ -85,7 +85,7 @@ body:has(.project-notice-dialog[open]) {
   overflow: hidden;
 }
 
-#top, #stack, #pipeline, #query {
+#top, #stack, #pipeline, #query, #connect {
   scroll-margin-top: 6rem;
 }
 
