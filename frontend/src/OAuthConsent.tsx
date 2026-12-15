@@ -2,7 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import { useEffect, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { AuthHeader, ConsentPanel, ErrorPanel, LoadingPanel, SignInPanel } from './AuthPanels';
+import { AuthHeader, ConsentPanel, ErrorPanel, LoadingPanel, SignInPanel, SuccessPanel } from './AuthPanels';
 import type { ConsentDetails, Permission } from './AuthPanels';
 import { Footer } from './Shell';
 import { mcpEndpoint as endpoint, supabaseUrl } from './config';
@@ -28,9 +28,11 @@ type View =
   | { kind: 'loading'; message: string }
   | { kind: 'error'; title: string; message: string; retry?: boolean }
   | { kind: 'signin' }
-  | { kind: 'consent'; details: ConsentDetails };
+  | { kind: 'consent'; details: ConsentDetails }
+  | { kind: 'success'; redirectUrl: string };
 
 type Action = 'approve' | 'deny' | 'switch';
+type AuthMode = 'signin' | 'signup';
 
 let client: SupabaseClient | undefined;
 
@@ -74,10 +76,11 @@ export default function OAuthConsent() {
 
 function AuthorizationFlow({ authorizationId }: { authorizationId: string }) {
   const [view, setView] = useState<View>({ kind: 'loading', message: checkingSession });
+  const [authMode, setAuthMode] = useState<AuthMode>('signin');
   const [email, setEmail] = useState('');
   const [signInBusy, setSignInBusy] = useState(false);
   const [signInError, setSignInError] = useState('');
-  const [magicMessage, setMagicMessage] = useState('');
+  const [emailMessage, setEmailMessage] = useState('');
   const [action, setAction] = useState<Action | null>(null);
   const [consentError, setConsentError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -123,7 +126,7 @@ function AuthorizationFlow({ authorizationId }: { authorizationId: string }) {
           const query = new URLSearchParams(window.location.search);
           const hash = new URLSearchParams(window.location.hash.slice(1));
           const callbackError = query.get('error_description') ?? hash.get('error_description');
-          setSignInError(callbackError || (query.has('code') ? 'Could not complete magic-link sign-in. Request a new link and open it in this browser.' : ''));
+          setSignInError(callbackError || (query.has('code') ? 'Could not complete email sign-in. Request a new link and open it in this browser.' : ''));
           setView({ kind: 'signin' });
         } else {
           await fetchConsent(client, authorizationId, data.session, setView, () => active);
@@ -137,29 +140,54 @@ function AuthorizationFlow({ authorizationId }: { authorizationId: string }) {
     return () => { active = false; };
   }, [authorizationId, attempt]);
 
-  async function signIn(event: FormEvent<HTMLFormElement>) {
+  function returnUrl() {
+    const url = new URL('/oauth/consent', window.location.origin);
+    url.searchParams.set('authorization_id', authorizationId);
+    return url.href;
+  }
+
+  function changeAuthMode() {
+    setAuthMode((mode) => mode === 'signin' ? 'signup' : 'signin');
+    setSignInError('');
+    setEmailMessage('');
+  }
+
+  async function submitPassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!client || signInBusy) return;
 
     setSignInError('');
-    setMagicMessage('');
+    setEmailMessage('');
     const form = event.currentTarget;
-    const password = String(new FormData(form).get('password') ?? '');
-    if (!email.trim() || !password) {
+    const fields = new FormData(form);
+    const credentials = { email: email.trim(), password: String(fields.get('password') ?? '') };
+    if (!credentials.email || !credentials.password) {
       setSignInError('Enter both your email address and password.');
+      return;
+    }
+    const signingUp = authMode === 'signup';
+    if (signingUp && credentials.password !== fields.get('confirm-password')) {
+      setSignInError('The passwords do not match.');
       return;
     }
 
     setSignInBusy(true);
     try {
-      const { data, error } = await client.auth.signInWithPassword({ email: email.trim(), password });
+      const { data, error } = signingUp
+        ? await client.auth.signUp({ ...credentials, options: { emailRedirectTo: returnUrl() } })
+        : await client.auth.signInWithPassword(credentials);
       if (error) throw error;
-      if (!data.session) throw new Error('Supabase did not return a session. Try signing in again.');
-
       form.reset();
-      setAttempt((value) => value + 1);
+      if (data.session) {
+        setAttempt((value) => value + 1);
+      } else if (signingUp) {
+        setAuthMode('signin');
+        setEmailMessage('Check your inbox for a confirmation link. Open it in this browser to return to this request.');
+      } else {
+        setSignInError('Sign-in did not return a session. Try again.');
+      }
     } catch (error) {
-      setSignInError(errorMessage(error, 'Network error during sign-in.'));
+      setSignInError(errorMessage(error, signingUp ? 'Unable to create your account. Try again.' : 'Unable to sign in. Try again.'));
     } finally {
       setSignInBusy(false);
     }
@@ -168,23 +196,21 @@ function AuthorizationFlow({ authorizationId }: { authorizationId: string }) {
   async function sendMagicLink() {
     if (!client || signInBusy) return;
     setSignInError('');
-    setMagicMessage('');
+    setEmailMessage('');
     const address = email.trim();
     if (!address) {
       setSignInError('Enter your email address first to receive a magic sign-in link.');
       return;
     }
 
-    const returnUrl = new URL('/oauth/consent', window.location.origin);
-    returnUrl.searchParams.set('authorization_id', authorizationId);
     setSignInBusy(true);
     try {
       const { error } = await client.auth.signInWithOtp({
         email: address,
-        options: { emailRedirectTo: returnUrl.href, shouldCreateUser: false },
+        options: { emailRedirectTo: returnUrl(), shouldCreateUser: true },
       });
       if (error) throw error;
-      setMagicMessage('Magic sign-in link sent to ' + address + '. Opening it will return you right here to finish authorizing.');
+      setEmailMessage('Check your inbox for a magic link. Open it in this browser to return to this request.');
     } catch (error) {
       setSignInError(errorMessage(error, 'Network error while sending magic link.'));
     } finally {
@@ -204,7 +230,8 @@ function AuthorizationFlow({ authorizationId }: { authorizationId: string }) {
         if (error) throw error;
         setEmail('');
         setSignInError('');
-        setMagicMessage('');
+        setEmailMessage('');
+        setAuthMode('signin');
         setView({ kind: 'signin' });
         return;
       }
@@ -216,8 +243,12 @@ function AuthorizationFlow({ authorizationId }: { authorizationId: string }) {
 
       if (error) throw error;
       if (data?.redirect_url) {
-        window.location.assign(data.redirect_url);
-        redirecting = true;
+        if (next === 'approve') {
+          setView({ kind: 'success', redirectUrl: data.redirect_url });
+        } else {
+          window.location.assign(data.redirect_url);
+          redirecting = true;
+        }
       } else if (next === 'deny') {
         showError('Access denied', 'You denied the authorization request. You can close this window.');
       } else {
@@ -238,13 +269,14 @@ function AuthorizationFlow({ authorizationId }: { authorizationId: string }) {
     case 'signin':
       return (
         <SignInPanel
-          authorizationId={authorizationId}
+          mode={authMode}
           email={email}
           onEmailChange={setEmail}
-          onPasswordSignIn={signIn}
+          onModeChange={changeAuthMode}
+          onPasswordSubmit={submitPassword}
           onMagicLink={sendMagicLink}
           error={signInError}
-          magicMessage={magicMessage}
+          emailMessage={emailMessage}
           busy={signInBusy}
         />
       );
@@ -260,6 +292,8 @@ function AuthorizationFlow({ authorizationId }: { authorizationId: string }) {
           onDeny={() => void decide('deny')}
         />
       );
+    case 'success':
+      return <SuccessPanel onContinue={() => window.location.assign(view.redirectUrl)} />;
   }
 }
 
@@ -277,8 +311,7 @@ async function fetchConsent(
   if (error) {
     setView({ kind: 'error', title: 'Unable to load authorization request', message: error.message, retry: true });
   } else if ('redirect_url' in data) {
-    setView({ kind: 'loading', message: 'Consent already granted. Redirecting back to client...' });
-    window.location.assign(data.redirect_url);
+    setView({ kind: 'success', redirectUrl: data.redirect_url });
   } else {
     setView({
       kind: 'consent',
@@ -296,6 +329,8 @@ async function fetchConsent(
 const previewTabs = [
   ['consent', 'Consent'],
   ['signin', 'Sign In'],
+  ['signup', 'Sign Up'],
+  ['success', 'Success'],
   ['loading', 'Loading'],
   ['error', 'Error'],
 ] as const;
@@ -338,22 +373,24 @@ function DesignPreview() {
           busy={false}
           error=""
           onSwitch={noop}
-          onApprove={noop}
+          onApprove={() => setSelected('success')}
           onDeny={noop}
         />
       )}
-      {selected === 'signin' && (
+      {(selected === 'signin' || selected === 'signup') && (
         <SignInPanel
-          authorizationId="—"
+          mode={selected}
           email={email}
           onEmailChange={setEmail}
-          onPasswordSignIn={(event) => event.preventDefault()}
+          onModeChange={() => setSelected(selected === 'signin' ? 'signup' : 'signin')}
+          onPasswordSubmit={(event) => event.preventDefault()}
           onMagicLink={noop}
           error=""
-          magicMessage=""
+          emailMessage=""
           busy={false}
         />
       )}
+      {selected === 'success' && <SuccessPanel onContinue={noop} />}
       {selected === 'loading' && <LoadingPanel message={checkingSession} />}
       {selected === 'error' && <ErrorPanel {...missingId} endpoint={endpoint} />}
     </>

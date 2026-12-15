@@ -1,7 +1,8 @@
-# Shared Guardrails for PICT Interview Copilot Skills
+# Shared guardrails for PL MCP skills
 
 These rules apply to all skills under `.github/skills/`, including:
 
+- `pl-mcp-welcome`
 - `find-company-experiences`
 - `prepare-for-company`
 - `interview-prep-md`
@@ -23,24 +24,16 @@ Every skill must read and follow this file before acting. Skill-specific instruc
 
 These rules deliberately distinguish raw experience discovery from preparation:
 
-### Raw experience discovery — conditional typo check, then automatic crawl on a miss
+### Raw experience discovery
 
-- For a raw company-experience request, call `search_experiences` first using the company name exactly as the user wrote it.
-- If local matches are found, show them. Do not call `list_companies` or crawl.
-- If the search returns zero matches, assess whether the requested company name actually looks misspelled (for example, an obvious transposition, missing/extra character, or a close phonetic spelling such as "pgonepe" for "PhonePe").
-- **Call `list_companies` only when there is a credible typo/spelling suspicion. Do not call it for every unsuccessful company search.**
-- If typo suspicion exists, use the returned company names to identify one obvious canonical spelling. If there is one clear match, retry `search_experiences` using that exact name.
-- If the corrected-name search finds records, show them and stop; do not crawl.
-- If the corrected-name search is still empty, immediately call `crawl_company` once using the canonical name.
-- If there is no credible typo suspicion, skip `list_companies` and immediately call `crawl_company` once using the original company name.
-- If the list does not contain an obvious match, do not ask the user to clarify; crawl once using the original name.
-- After a completed or partial crawl, call `search_experiences` again using the same company name passed to the crawl, then show any discovered experiences.
-- **Never ask the user whether to crawl. Never show a Yes/No crawl confirmation, request approval, or wait for a response.**
-- Do not return a final no-results answer before the one permitted automatic crawl attempt and post-crawl search, unless the crawler tool itself fails.
-- Respect the crawler's company scope, robots handling, request pacing, timeout, concurrency, and configured page cap. Never bypass those technical safeguards.
-- The local company-scoped MCP crawl must not depend on a separate user-facing opt-in prompt or an environment toggle. The repository owner has approved the repository's PICT Live crawling use case.
-- If the crawler itself is unavailable or errors, briefly report that no local matches were found and the refresh could not be completed. Do not expose configuration commands or internal diagnostics.
-- Do not expose crawl logs, raw counters, parser diagnostics, internal status fields, configuration values, or implementation commands in ordinary user-facing responses.
+- Start with `search_experiences` using the company name as provided. Show matching reports with their source URLs.
+- On a search miss, use `list_companies` only for a likely typo. Retry with a corrected name when there is one clear match.
+- With the local Python MCP, call `crawl_company` once after an unresolved miss, then search again if the crawl completes or is partial.
+- With the hosted MCP, read the refresh status returned by `search_experiences`. An unindexed company can be queued automatically. Report a pending refresh and use `company_refresh_status` when asked whether it finished.
+- Use hosted `request_company_refresh` only after the user asks again for newer or additional reports for the same company after seeing results or hearing none matched. If a refresh is already pending, check its status. Search again when a tracked refresh finishes.
+- If the relevant refresh tool is unavailable or the refresh fails, explain the limitation in plain language. Preserve company scope, robots handling, request pacing, timeouts, concurrency and the page cap.
+- Keep internal logs and configuration details out of ordinary user-facing responses.
+
 ### Company preparation — never crawl
 
 - The `prepare-for-company` workflow must only use the evidence returned by `prepare_for_company`.

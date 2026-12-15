@@ -10,13 +10,14 @@ interface ErrorPanelProps {
 }
 
 interface SignInPanelProps {
-  authorizationId: string;
+  mode: 'signin' | 'signup';
   email: string;
   onEmailChange: (email: string) => void;
-  onPasswordSignIn: FormEventHandler<HTMLFormElement>;
+  onModeChange: () => void;
+  onPasswordSubmit: FormEventHandler<HTMLFormElement>;
   onMagicLink: () => void;
   error: string;
-  magicMessage: string;
+  emailMessage: string;
   busy: boolean;
 }
 
@@ -116,7 +117,10 @@ export function ErrorPanel({ title, message, endpoint, onRetry }: ErrorPanelProp
   );
 }
 
-export function SignInPanel({ authorizationId, email, onEmailChange, onPasswordSignIn, onMagicLink, error, magicMessage, busy }: SignInPanelProps) {
+export function SignInPanel({ mode, email, onEmailChange, onModeChange, onPasswordSubmit, onMagicLink, error, emailMessage, busy }: SignInPanelProps) {
+  const signingUp = mode === 'signup';
+  const inputClass = 'w-full bg-surface-dim border border-outline-variant rounded-sm px-md py-sm font-body text-body-md text-on-surface placeholder:text-outline focus:border-primary focus:ring-1 focus:ring-primary';
+
   return (
     <section id="view-signin" className="bg-surface-container-lowest border border-outline-variant rounded-md overflow-hidden">
       <div className="bg-surface-container-low px-lg py-sm border-b border-outline-variant flex items-center justify-between">
@@ -127,10 +131,10 @@ export function SignInPanel({ authorizationId, email, onEmailChange, onPasswordS
       <div className="p-xl flex flex-col gap-lg">
         <div className="flex flex-col gap-xs">
           <h1 className="font-headline text-headline-md text-on-surface text-balance">
-            Sign in to authorize PL MCP
+            {signingUp ? 'Create your PL MCP account' : 'Sign in to authorize PL MCP'}
           </h1>
           <p className="font-body text-body-md text-on-surface-variant text-pretty">
-            Sign in with your Supabase account to review and approve the application&#39;s access request. Your authorization session will be preserved.
+            {signingUp ? 'Use your email and a password. After you confirm your email, you can return here to approve access.' : 'Sign in with your PL MCP account to review the access request.'}
           </p>
         </div>
 
@@ -140,41 +144,65 @@ export function SignInPanel({ authorizationId, email, onEmailChange, onPasswordS
           <p id="signin-feedback-text" className="font-body text-body-md text-on-error-container">{error}</p>
         </div>
 
-        <div hidden={!magicMessage} role="status" className="bg-surface-container-low border border-tertiary rounded-sm p-md flex items-start gap-sm">
+        <div hidden={!emailMessage} role="status" className="bg-surface-container-low border border-tertiary rounded-sm p-md flex items-start gap-sm">
           <span className="material-symbols-outlined text-title-md text-tertiary shrink-0" aria-hidden="true">mark_email_read</span>
-          <p id="signin-magic-text" className="font-body text-body-md text-on-surface">{magicMessage}</p>
+          <p id="signin-magic-text" className="font-body text-body-md text-on-surface">{emailMessage}</p>
         </div>
 
-        <form onSubmit={onPasswordSignIn} className="flex flex-col gap-md" noValidate>
+        <form key={mode} onSubmit={onPasswordSubmit} className="flex flex-col gap-md">
           <div className="flex flex-col gap-xs">
             <label htmlFor="signin-email" className="font-label text-label-md uppercase text-on-surface-variant">
               Email address
             </label>
-            <input id="signin-email" name="email" value={email} onChange={(event) => onEmailChange(event.target.value)} type="email" required autoComplete="email" placeholder="you@example.com" className="w-full bg-surface-dim border border-outline-variant rounded-sm px-md py-sm font-body text-body-md text-on-surface placeholder:text-outline focus:border-primary focus:ring-1 focus:ring-primary" />
+            <input id="signin-email" name="email" value={email} onChange={(event) => onEmailChange(event.target.value)} type="email" required autoComplete="email" placeholder="you@example.com" className={inputClass} />
           </div>
 
           <div className="flex flex-col gap-xs">
             <label htmlFor="signin-password" className="font-label text-label-md uppercase text-on-surface-variant">
               Password
             </label>
-            <input id="signin-password" name="password" type="password" required autoComplete="current-password" placeholder="Enter your password" className="w-full bg-surface-dim border border-outline-variant rounded-sm px-md py-sm font-body text-body-md text-on-surface placeholder:text-outline focus:border-primary focus:ring-1 focus:ring-primary" />
+            <input id="signin-password" name="password" type="password" required minLength={signingUp ? 6 : undefined} autoComplete={signingUp ? 'new-password' : 'current-password'} placeholder={signingUp ? 'Choose a password' : 'Enter your password'} className={inputClass} />
           </div>
+
+          {signingUp && <div className="flex flex-col gap-xs">
+            <label htmlFor="signup-confirm-password" className="font-label text-label-md uppercase text-on-surface-variant">Confirm password</label>
+            <input id="signup-confirm-password" name="confirm-password" type="password" required autoComplete="new-password" className={inputClass} />
+          </div>}
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-sm pt-xs">
             <button type="submit" disabled={busy} className="flex-1 inline-flex items-center justify-center gap-sm bg-primary text-on-primary rounded-full px-xl py-sm font-body text-label-lg hover:bg-primary-container hover:text-on-primary-container transition-colors duration-state-change disabled:opacity-50 disabled:cursor-not-allowed">
-              <span>Sign in &amp; Continue</span>
+              <span>{signingUp ? 'Create account' : 'Sign in & Continue'}</span>
             </button>
 
-            <button type="button" onClick={onMagicLink} disabled={busy} className="inline-flex items-center justify-center gap-sm bg-surface-container-low text-on-surface border border-outline-variant rounded-full px-lg py-sm font-body text-label-lg hover:bg-surface-container transition-colors duration-state-change disabled:opacity-50 disabled:cursor-not-allowed">
+            <button type="button" onClick={(event) => {
+              const address = event.currentTarget.form?.elements.namedItem('email');
+              if (address instanceof HTMLInputElement && address.reportValidity()) onMagicLink();
+            }} disabled={busy} className="inline-flex items-center justify-center gap-sm bg-surface-container-low text-on-surface border border-outline-variant rounded-full px-lg py-sm font-body text-label-lg hover:bg-surface-container transition-colors duration-state-change disabled:opacity-50 disabled:cursor-not-allowed">
               <span>Send Magic Link</span>
             </button>
           </div>
         </form>
 
-        <div className="pt-md border-t border-outline-variant flex items-center justify-between gap-sm">
-          <span className="font-label text-label-sm uppercase text-on-surface-variant">PRESERVED AUTH ID</span>
-          <span id="signin-auth-id" className="font-label text-label-sm text-on-surface tabular-nums truncate max-w-xs">{authorizationId}</span>
+        <div className="pt-md border-t border-outline-variant flex flex-wrap items-center gap-sm font-body text-body-md">
+          <span className="text-on-surface-variant">{signingUp ? 'Already have an account?' : 'New to PL MCP?'}</span>
+          <button type="button" onClick={onModeChange} disabled={busy} className="text-primary hover:underline disabled:opacity-50">{signingUp ? 'Sign in' : 'Create an account'}</button>
         </div>
+      </div>
+    </section>
+  );
+}
+
+export function SuccessPanel({ onContinue }: { onContinue: () => void }) {
+  return (
+    <section aria-labelledby="success-title" className="bg-surface-container-lowest border border-outline-variant rounded-md overflow-hidden">
+      <div className="h-1 bg-primary" />
+      <div className="p-xl sm:p-2xl flex flex-col items-center text-center gap-md">
+        <div className="w-16 h-16 rounded-full bg-surface-container-low border border-outline-variant flex items-center justify-center">
+          <span className="material-symbols-outlined text-headline-lg text-primary" aria-hidden="true">check_circle</span>
+        </div>
+        <h1 id="success-title" tabIndex={-1} ref={(element) => { element?.focus(); }} className="font-headline text-headline-md text-on-surface">Access approved</h1>
+        <p className="max-w-md font-body text-body-md text-on-surface-variant text-pretty">Return to your MCP client to finish connecting to PL MCP.</p>
+        <button type="button" onClick={onContinue} className="mt-sm inline-flex items-center justify-center rounded-full px-xl py-sm bg-primary text-on-primary font-body text-label-lg hover:bg-primary-container hover:text-on-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">Continue to MCP client</button>
       </div>
     </section>
   );
