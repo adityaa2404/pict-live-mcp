@@ -52,8 +52,12 @@ class Crawler:
         if not self.allowed(url):
             raise ValueError(f"Refusing URL outside allowed host {self.host}: {url}")
         await self.start()
+        is_interview = urlparse(url).path.startswith("/single/")
+        article_timeout_ms = min(10_000, self.timeout_ms)
         config = CrawlerRunConfig(
             cache_mode=CacheMode.BYPASS, wait_until="domcontentloaded",
+            wait_for="css:article" if is_interview else None,
+            wait_for_timeout=article_timeout_ms if is_interview else None,
             page_timeout=self.timeout_ms, check_robots_txt=True,
             user_agent=self.user_agent, exclude_external_links=True,
         )
@@ -65,19 +69,22 @@ class Crawler:
                     result = await self._crawler.arun(url=url, config=config)
             except Exception as exc:
                 last_error = f"{type(exc).__name__}: {exc}"
-                if attempt < retries:
-                    await asyncio.sleep(min(8.0, 0.5 * (2 ** attempt)))
-                continue
-            status = getattr(result, "status_code", None)
-            if result.success and (status is None or status < 400):
-                html = getattr(result, "html", None) or getattr(result, "cleaned_html", None)
-                if html:
-                    return html
-                last_error = "Crawl4AI returned empty HTML"
             else:
-                last_error = getattr(result, "error_message", None) or f"HTTP {status}"
-                if status and 400 <= status < 500 and status != 429:
-                    break
+                status = getattr(result, "status_code", None)
+                if result.success and (status is None or status < 400):
+                    html = getattr(result, "html", None) or getattr(result, "cleaned_html", None)
+                    if html:
+                        return html
+                    last_error = "Crawl4AI returned empty HTML"
+                else:
+                    last_error = getattr(result, "error_message", None) or f"HTTP {status}"
+                    if status and 400 <= status < 500 and status != 429:
+                        break
+                    if "blocked by anti-bot protection" in last_error.casefold():
+                        break
+
+            if is_interview and "wait condition failed" in last_error.casefold():
+                last_error = f"Interview article did not appear within {article_timeout_ms / 1000:g}s"
             if attempt < retries:
                 await asyncio.sleep(min(8.0, 0.5 * (2 ** attempt)))
         raise RuntimeError(f"Fetch failed for {url}: {last_error}")

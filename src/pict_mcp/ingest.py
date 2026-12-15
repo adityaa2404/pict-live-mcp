@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import logging
+
 from .seen import PageState, SeenStore, make_seen_store
 from .store import Store, canonicalize_url, utc_now
 from .parser import InterviewParser
+
+logger = logging.getLogger(__name__)
 
 
 async def crawl(store: Store, crawler, parser: InterviewParser, urls: set[str] | list[str],
@@ -18,6 +22,7 @@ async def crawl(store: Store, crawler, parser: InterviewParser, urls: set[str] |
         try:
             html = await crawler.fetch(url)
         except Exception as exc:
+            logger.warning("Could not fetch interview page %s: %s", url, exc)
             store.mark_failed(url, str(exc))
             current = store.get_page(url) or {}
             seen.put(PageState(**current))
@@ -25,6 +30,7 @@ async def crawl(store: Store, crawler, parser: InterviewParser, urls: set[str] |
             continue
         interview = parser.parse_interview_page(html, url)
         if interview is None:
+            logger.warning("Parser rejected interview page %s", url)
             store.mark_rejected(url)
             current = store.get_page(url) or {}
             seen.put(PageState(**current))
