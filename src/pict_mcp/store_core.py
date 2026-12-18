@@ -69,12 +69,12 @@ class StoreCore:
         )
         self.conn.commit()
 
-    def mark_rejected(self, url: str):
+    def mark_rejected(self, url: str, reason: str | None = None):
         url = canonicalize_url(url)
         self.mark_discovered(url)
         self.conn.execute(
-            "UPDATE pages SET status='rejected',fail_count=fail_count+1,last_checked_at=?,last_error=NULL WHERE url=?",
-            (utc_now(), url),
+            "UPDATE pages SET status='rejected',fail_count=fail_count+1,last_checked_at=?,last_error=? WHERE url=?",
+            (utc_now(), reason[:1000] if reason else None, url),
         )
         self.conn.commit()
 

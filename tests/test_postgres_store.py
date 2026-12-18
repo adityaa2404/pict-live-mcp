@@ -35,8 +35,17 @@ def test_postgres_store_ingestion_search_and_seen_state():
 
     with PostgresStore(DATABASE_URL) as store:
         try:
+            store.mark_rejected(source_url, "Test parser rejection")
+            rejected = store.get_page(source_url)
+            assert rejected["status"] == "rejected"
+            assert rejected["last_error"] == "Test parser rejection"
+
             created = store.upsert_experience(interview)
             assert created["status"] == "created"
+            recovered = store.get_page(source_url)
+            assert recovered["status"] == "parsed"
+            assert recovered["fail_count"] == 0
+            assert recovered["last_error"] is None
 
             unchanged = store.upsert_experience(interview)
             assert unchanged["status"] == "unchanged"

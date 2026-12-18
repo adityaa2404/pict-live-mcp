@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import logging
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
+from crawl4ai import JsonCssExtractionStrategy
 
 from .store import canonicalize_url, slugify
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -15,6 +19,7 @@ class DiscoveryResult:
     urls: set[str] = field(default_factory=set)
     expected_by_company: dict[str, int] = field(default_factory=dict)
     urls_by_company: dict[str, set[str]] = field(default_factory=dict)
+    css_comparison: dict[str, dict[str, int]] = field(default_factory=dict)
 
 
 def _same_host(url: str, base_url: str) -> bool:
@@ -56,6 +61,66 @@ def discover_company_entries(html: str, base_url: str) -> list[dict]:
     return entries
 
 
+def _compare_css(result: DiscoveryResult, group: str, html: str, base_url: str,
+                 expected: set[tuple[str, str]]) -> None:
+    """Compare both extractors on the same HTML without changing crawl targets."""
+    counts = result.css_comparison.setdefault(group, {
+        "pages": 0, "matches": 0, "missing_from_css": 0, "extra_from_css": 0, "errors": 0,
+    })
+    counts["pages"] += 1
+    is_directory = group == "directory"
+    schema = {
+        "name": "PICT company cards" if is_directory else "PICT interview links",
+        "baseSelector": 'a[href*="companies/"]' if is_directory else 'a[href*="single/"]',
+        "baseFields": [{"name": "href", "type": "attribute", "attribute": "href"}],
+        "fields": [{"name": "company", "selector": "h1,h2,h3,h4,strong", "type": "text"}]
+        if is_directory else [],
+    }
+    extracted = set()
+    try:
+        for row in JsonCssExtractionStrategy(schema).extract(base_url, html):
+            url = urljoin(base_url, row["href"])
+            if not _same_host(url, base_url):
+                continue
+            path = urlparse(url).path
+            if is_directory:
+                company = slugify(row.get("company") or "")
+                if company and re.fullmatch(r"/companies/[^/]+", path.rstrip("/"), re.I):
+                    extracted.add((canonicalize_url(url), company))
+            elif path.startswith("/single/"):
+                extracted.add((canonicalize_url(url), ""))
+    except Exception as exc:
+        counts["errors"] += 1
+        logger.warning("Crawl4AI CSS comparison failed for %s: %s", group, type(exc).__name__)
+        return
+    counts["matches"] += len(expected & extracted)
+    counts["missing_from_css"] += len(expected - extracted)
+    counts["extra_from_css"] += len(extracted - expected)
+
+
+async def _directory_entries(crawler, base_url: str, result: DiscoveryResult) -> list[dict]:
+    url = urljoin(base_url.rstrip("/") + "/", "companies")
+    try:
+        html = await crawler.fetch(url)
+    except Exception as exc:
+        logger.warning("Could not fetch company directory %s: %s", url, exc)
+        raise
+    entries = discover_company_entries(html, base_url)
+    _compare_css(result, "directory", html, base_url, {(entry["url"], entry["slug"]) for entry in entries})
+    return entries
+
+
+async def _company_interviews(crawler, url: str, base_url: str, result: DiscoveryResult) -> set[str]:
+    try:
+        html = await crawler.fetch(url)
+        urls = discover_experience_urls(html, base_url)
+    except Exception as exc:
+        logger.warning("Could not read company listing %s: %s", url, exc)
+        return set()
+    _compare_css(result, "interview_listings", html, base_url, {(link, "") for link in urls})
+    return urls
+
+
 def _sitemap_urls(xml_text: str, base_url: str) -> tuple[list[str], list[str]]:
     try:
         root = ET.fromstring(xml_text)
@@ -87,22 +152,18 @@ async def discover(crawler, base_url: str) -> DiscoveryResult:
         visited.add(sitemap)
         try:
             content = await crawler.fetch(sitemap)
-        except Exception:
+        except Exception as exc:
+            logger.warning("Could not fetch sitemap %s: %s", sitemap, exc)
             continue
         pages, children = _sitemap_urls(content, base_url)
         result.urls.update(pages)
         pending.extend(child for child in children if child not in visited)
     try:
-        directory = await crawler.fetch(urljoin(base_url.rstrip("/") + "/", "companies"))
+        entries = await _directory_entries(crawler, base_url, result)
     except Exception:
         return result
-    for entry in discover_company_entries(directory, base_url):
-        company_urls = set()
-        try:
-            company_html = await crawler.fetch(entry["url"])
-            company_urls = discover_experience_urls(company_html, base_url)
-        except Exception:
-            pass
+    for entry in entries:
+        company_urls = await _company_interviews(crawler, entry["url"], base_url, result)
         result.expected_by_company[entry["company"]] = entry["expected_interviews"]
         result.urls_by_company[entry["company"]] = company_urls
         result.urls.update(company_urls)
@@ -118,8 +179,7 @@ async def discover_company(
     if not wanted:
         return result
 
-    directory = await crawler.fetch(urljoin(base_url.rstrip("/") + "/", "companies"))
-    entries = discover_company_entries(directory, base_url)
+    entries = await _directory_entries(crawler, base_url, result)
     matches = [item for item in entries if item["slug"].startswith(wanted)]
     if not matches:
         matches = [item for item in entries if wanted in item["slug"]]
@@ -130,11 +190,7 @@ async def discover_company(
             return result
 
     for entry in matches:
-        try:
-            html = await crawler.fetch(entry["url"])
-            urls = discover_experience_urls(html, base_url)
-        except Exception:
-            urls = set()
+        urls = await _company_interviews(crawler, entry["url"], base_url, result)
         result.urls.update(urls)
         result.expected_by_company[entry["company"]] = entry["expected_interviews"]
         result.urls_by_company[entry["company"]] = urls
