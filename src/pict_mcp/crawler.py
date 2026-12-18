@@ -8,6 +8,19 @@ from urllib.parse import urlparse
 
 from crawl4ai import AsyncWebCrawler, BrowserConfig, CacheMode, CrawlerRunConfig
 from crawl4ai.async_dispatcher import MemoryAdaptiveDispatcher, RateLimiter
+from bs4 import BeautifulSoup
+
+
+INTERVIEW_SELECTOR = "css:article, h1"
+INTERVIEW_READY = r"""() => {
+    const article = document.querySelector('article');
+    const articleText = article?.innerText?.trim() || '';
+    if (articleText.length >= 40 && document.querySelector('header') &&
+        /\bInterview\s+Experience\b/i.test(articleText)) return true;
+    const body = document.body?.innerText || '';
+    return Boolean(document.querySelector('h1') &&
+        /\bCompany\s*:\s*\S/i.test(body) && /\bInterview\b/i.test(body));
+}"""
 
 
 @dataclass(frozen=True)
@@ -78,6 +91,7 @@ class Crawler:
             config = BrowserConfig(browser_type="chromium", headless=True, user_agent=self.user_agent)
             self._crawler = AsyncWebCrawler(config=config)
             self._crawler.crawler_strategy.set_hook("before_goto", self._before_goto)
+            self._crawler.crawler_strategy.set_hook("before_retrieve_html", self._before_retrieve_html)
             await self._crawler.start()
 
     async def close(self):
@@ -113,15 +127,25 @@ class Crawler:
             self._last_navigation = time.monotonic()
         return page
 
+    async def _before_retrieve_html(self, page, *, config, **kwargs):
+        # A shell or temporarily rendered article can satisfy the first CSS wait.
+        # Recheck for recognizable report content just before capturing the DOM.
+        if config.wait_for == INTERVIEW_SELECTOR:
+            try:
+                await page.wait_for_function(INTERVIEW_READY, timeout=config.wait_for_timeout)
+            except Exception as exc:
+                raise RuntimeError("Interview content did not become ready before capture") from exc
+        return page
+
     async def fetch(self, url: str, retries: int = 2) -> str:
         return (await self.fetch_page(url, retries)).html
 
     def _config(self, url: str, stream: bool = False) -> CrawlerRunConfig:
         is_interview = urlparse(url).path.startswith("/single/")
-        article_timeout_ms = min(10_000, self.timeout_ms)
+        article_timeout_ms = min(15_000, self.timeout_ms)
         return CrawlerRunConfig(
             cache_mode=CacheMode.BYPASS, wait_until="domcontentloaded",
-            wait_for="css:article" if is_interview else None,
+            wait_for=INTERVIEW_SELECTOR if is_interview else None,
             wait_for_timeout=article_timeout_ms if is_interview else None,
             page_timeout=self.timeout_ms, check_robots_txt=True,
             user_agent=self.user_agent, exclude_external_links=True,
@@ -135,6 +159,11 @@ class Crawler:
         if result.success and (status is None or status < 400):
             html = getattr(result, "html", None) or getattr(result, "cleaned_html", None)
             if html:
+                # Hydration can replace the DOM between readiness and serialization.
+                # Treat the missing structure as an incomplete fetch and retry it.
+                if urlparse(url).path.startswith("/single/") and not BeautifulSoup(html, "lxml").select_one("article, h1"):
+                    raise FetchError(f"Fetch failed for {url}: Interview snapshot had no article or h1 heading "
+                                     f"({diagnostics}; HTML length {len(html)})")
                 return FetchedPage(html, diagnostics)
             error = "Crawl4AI returned empty HTML"
         else:
@@ -144,7 +173,7 @@ class Crawler:
             "blocked by anti-bot protection", "denied by robots.txt", "disallowed by robots.txt",
         ))
         if urlparse(url).path.startswith("/single/") and "wait condition failed" in error.casefold():
-            error = f"Interview article did not appear within {min(10_000, self.timeout_ms) / 1000:g}s"
+            error = f"Interview article or heading did not appear within {min(15_000, self.timeout_ms) / 1000:g}s"
         raise FetchError(f"Fetch failed for {url}: {error} ({diagnostics})", retryable)
 
     async def fetch_page(self, url: str, retries: int = 2, *, retry_offset: int = 0) -> FetchedPage:
