@@ -1,12 +1,16 @@
+import asyncio
+import time
+from contextlib import aclosing
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
-from pict_mcp.crawler import Crawler
+from pict_mcp.crawler import Crawler, FetchedPage
 from pict_mcp.ingest import crawl
 from pict_mcp.parser import InterviewParser
 from pict_mcp.store import Store
+from crawl4ai.models import CrawlResult
 
 
 def test_host_guard():
@@ -37,6 +41,108 @@ async def test_fetch_retries_exceptions_and_enforces_robots_check():
         assert call.kwargs["config"].check_robots_txt
         assert call.kwargs["config"].wait_for == "css:article"
         assert call.kwargs["config"].wait_for_timeout == 10_000
+
+
+@pytest.mark.asyncio
+async def test_dispatcher_streams_with_pacing_and_preserves_retry_budget(tmp_path):
+    urls = [f"https://www.pict.live/single/{name}" for name in ("a", "b", "c")]
+    crawler = Crawler("https://www.pict.live", "test", concurrency=2, min_delay=0.02)
+    starts, active, peak, attempts = [], 0, 0, {}
+    html = "<html><body><h1>Example SDE interview</h1><p>Company: Example</p><p>Role: SDE</p><p>Batch: 2027</p></body></html>"
+
+    async def arun(url, config, **kwargs):
+        nonlocal active, peak
+        starts.append(time.monotonic())
+        active += 1
+        peak = max(peak, active)
+        attempts[url] = attempts.get(url, 0) + 1
+        try:
+            await asyncio.sleep(0.10)
+            if url == urls[1] and attempts[url] == 1:
+                return CrawlResult(url=url, html="", success=False, status_code=503, error_message="Unavailable")
+            return CrawlResult(url=url, html=html, success=True, status_code=200)
+        finally:
+            active -= 1
+
+    async def arun_many(urls, config, dispatcher):
+        assert config.stream
+        assert dispatcher.max_session_permit == 2
+
+        async def results():
+            async with aclosing(dispatcher.run_urls_stream(urls, crawler._crawler, config)) as stream:
+                async for item in stream:
+                    yield item.result
+        return results()
+
+    crawler._crawler = SimpleNamespace(arun=arun, arun_many=arun_many)
+    with Store(str(tmp_path / "batch.sqlite")) as store:
+        result = await crawl(store, crawler, InterviewParser(), urls)
+        assert store.data_status()["experience_count"] == 3
+        resumed = await crawl(store, crawler, InterviewParser(), urls)
+        assert resumed["attempted"] == 0
+    assert peak == 2
+    assert all(b - a >= 0.019 for a, b in zip(starts, starts[1:]))
+    assert attempts == {urls[0]: 1, urls[1]: 2, urls[2]: 1}
+    assert result["first_pass_parsed"] == 2
+    assert result["retry_count"] == 1
+    assert result["recovered_on_retry"] == 1
+    assert result["interview_css_comparison"]["matches"] == 3
+
+
+@pytest.mark.asyncio
+async def test_closing_batch_cancels_outstanding_dispatcher_tasks():
+    crawler = Crawler("https://www.pict.live", "test", concurrency=2, min_delay=0)
+    urls = [f"https://www.pict.live/single/{name}" for name in ("fast", "slow")]
+    slow_started = asyncio.Event()
+    slow_finished = asyncio.Event()
+
+    async def arun(url, config, **kwargs):
+        if url == urls[1]:
+            slow_started.set()
+            try:
+                await asyncio.sleep(60)
+            finally:
+                slow_finished.set()
+        await slow_started.wait()
+        return CrawlResult(url=url, html="<article>OK</article>", success=True, status_code=200)
+
+    async def arun_many(urls, config, dispatcher):
+        async def results():
+            # Match Crawl4AI's transformer, which wraps the dispatcher iterator.
+            async for item in dispatcher.run_urls_stream(urls, crawler._crawler, config):
+                yield item.result
+        return results()
+
+    crawler._crawler = SimpleNamespace(arun=arun, arun_many=arun_many)
+    async with aclosing(crawler.fetch_pages(urls)) as stream:
+        url, _ = await asyncio.wait_for(anext(stream), timeout=5)
+        assert url == urls[0]
+    assert slow_finished.is_set()
+
+
+@pytest.mark.asyncio
+async def test_interrupted_batch_resumes_from_saved_records(tmp_path):
+    urls = [f"https://www.pict.live/single/{name}" for name in ("a", "b")]
+    html = "<html><body><h1>Example interview</h1><p>Company: Example</p><p>Role: SDE</p><p>Batch: 2027</p></body></html>"
+    page = FetchedPage(html, "HTTP 200")
+    completed = []
+
+    async def interrupted(batch):
+        completed.append(batch[0])
+        yield batch[0], page
+        raise RuntimeError("Interrupted batch")
+
+    async def resumed(batch):
+        assert len(batch) == 1 and batch[0] not in completed
+        yield batch[0], page
+
+    with Store(str(tmp_path / "interrupted.sqlite")) as store:
+        with pytest.raises(RuntimeError, match="Interrupted batch"):
+            await crawl(store, SimpleNamespace(fetch_pages=interrupted), InterviewParser(), urls)
+        assert store.data_status()["experience_count"] == 1
+        result = await crawl(store, SimpleNamespace(fetch_pages=resumed), InterviewParser(), urls)
+        assert result["parsed"] == 1
+        assert store.data_status()["experience_count"] == 2
 
 
 @pytest.mark.asyncio
@@ -96,6 +202,7 @@ async def test_ingestion_keeps_rejection_reason_and_sanitized_browser_diagnostic
 
     assert result["rejected"] == 1
     assert result["failed"] == 0
+    assert result["parser_rejection_reasons"] == {"Article was found without the expected page header": 2}
     assert page["last_error"] == (
         "Article was found without the expected page header "
         "(HTTP 200; final URL https://www.pict.live/single/test; browser errors 1)"
@@ -129,6 +236,9 @@ async def test_ingestion_recovers_rejected_page_when_refetch_contains_the_report
     assert result["attempted"] == 1
     assert result["parsed"] == 1
     assert result["rejected"] == 0
+    assert result["first_pass_parsed"] == 0
+    assert result["retry_count"] == 1
+    assert result["recovered_on_retry"] == 1
     assert interview["company"] == "Energy Exemplar"
     assert page["status"] == "parsed"
     assert page["fail_count"] == 0
