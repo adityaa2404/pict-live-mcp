@@ -26,10 +26,7 @@ export function Header({ howTo = false }: { howTo?: boolean }) {
 export function Brand({ href, badge }: { href: string; badge: string }) {
   return (
     <a href={href} className="flex shrink-0 items-center gap-sm">
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <rect x="2" y="2" width="20" height="20" rx="5" stroke="#CCFF00" strokeWidth="1.8"></rect>
-        <path d="M8 15V9L12 13L16 9V15" stroke="#F4F4F5" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"></path>
-      </svg>
+      <img src="/logo.png" width="32" height="32" alt="" className="h-8 w-8 shrink-0 rounded-sm" />
       <span className="font-title text-title-lg text-on-surface">PL MCP</span>
       <span className="hidden sm:inline-flex items-center gap-xs bg-surface-container-low border border-outline-variant rounded-full px-sm py-xs font-label text-label-sm text-tertiary">
         <span className="w-1.5 h-1.5 rounded-full bg-tertiary animate-scan-dot"></span>
