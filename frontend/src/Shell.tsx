@@ -1,3 +1,28 @@
+import ProjectNotice from './ProjectNotice';
+
+export function Header({ howTo = false }: { howTo?: boolean }) {
+  const navClass = 'font-label text-label-md uppercase text-on-surface-variant hover:text-on-surface transition-colors duration-state-change';
+
+  return (
+    <header className="sticky top-0 z-30 bg-surface border-b border-outline-variant">
+      <ProjectNotice />
+      <div className="max-w-7xl mx-auto px-md sm:px-xl py-md flex items-center justify-between gap-md lg:gap-lg">
+        <Brand href="/" badge="LIVE" />
+        <nav aria-label="Primary navigation" className="hidden lg:flex items-center gap-lg">
+          <a href="/how-to" aria-current={howTo ? 'page' : undefined} className={`${navClass} ${howTo ? '!text-primary' : ''}`}>How to use</a>
+          <a href="/#stack" className={navClass}>Stack</a>
+          <a href="/#pipeline" className={navClass}>Pipeline</a>
+          <a href="/#query" className={navClass}>Evidence</a>
+          <a href="/oauth/consent" className={navClass}>Security</a>
+        </nav>
+        <a href={howTo ? '/' : '/how-to'} className="inline-flex items-center gap-sm bg-primary text-on-primary rounded-full px-md py-xs font-body text-label-lg hover:bg-primary-container hover:text-on-primary-container transition-colors duration-state-change">
+          {howTo ? 'Home' : <><span className="hidden lg:inline">Connect PL MCP</span><span className="lg:hidden">How to use</span></>}
+        </a>
+      </div>
+    </header>
+  );
+}
+
 export function Brand({ href, badge }: { href: string; badge: string }) {
   return (
     <a href={href} className="flex shrink-0 items-center gap-sm">

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Brand, Footer } from './Shell';
-import ProjectNotice from './ProjectNotice';
+import { Header, Footer } from './Shell';
 import { mcpEndpoint } from './config';
 
 export default function Home() {
@@ -16,37 +15,6 @@ export default function Home() {
       </main>
       <Footer detail="Crawl4AI · Supabase · Deno · OAuth 2.1" />
     </div>
-  );
-}
-
-function Header() {
-  return (
-    <header className="sticky top-0 z-30 bg-surface border-b border-outline-variant">
-      <ProjectNotice />
-      <div className="max-w-7xl mx-auto px-xl py-md flex items-center justify-between gap-lg">
-        <Brand href="#top" badge="LIVE" />
-
-        <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-lg">
-          <a href="#stack" className="font-label text-label-md uppercase text-on-surface-variant hover:text-on-surface transition-colors duration-state-change">
-            <span>Stack</span>
-          </a>
-          <a href="#pipeline" className="font-label text-label-md uppercase text-on-surface-variant hover:text-on-surface transition-colors duration-state-change">
-            <span>Pipeline</span>
-          </a>
-          <a href="#query" className="font-label text-label-md uppercase text-on-surface-variant hover:text-on-surface transition-colors duration-state-change">
-            <span>Evidence</span>
-          </a>
-          <a href="/oauth/consent" className="font-label text-label-md uppercase text-on-surface-variant hover:text-on-surface transition-colors duration-state-change">
-            <span>Security</span>
-          </a>
-        </nav>
-
-        <a href="#connect" className="inline-flex items-center gap-sm bg-primary text-on-primary rounded-full px-md py-xs font-body text-label-lg hover:bg-primary-container hover:text-on-primary-container transition-colors duration-state-change">
-          <span className="material-symbols-outlined text-title-md" aria-hidden="true">terminal</span>
-          <span>Connect PL MCP</span>
-        </a>
-      </div>
-    </header>
   );
 }
 
@@ -70,7 +38,7 @@ function Hero() {
           </p>
 
           <div className="flex flex-wrap items-center gap-md">
-            <a href="#connect" className="inline-flex items-center justify-center gap-sm bg-primary text-on-primary rounded-full px-xl py-sm font-body text-label-lg hover:bg-primary-container hover:text-on-primary-container transition-colors duration-state-change">
+            <a href="/how-to" className="inline-flex items-center justify-center gap-sm bg-primary text-on-primary rounded-full px-xl py-sm font-body text-label-lg hover:bg-primary-container hover:text-on-primary-container transition-colors duration-state-change">
               <span>Get started</span>
             </a>
 
@@ -148,6 +116,7 @@ function ConnectGuide() {
             </button>
           </div>
           <p role="status" hidden={!feedback} className="font-body text-body-md text-on-surface-variant">{feedback}</p>
+          <a href="/how-to" className="font-body text-label-lg text-primary hover:underline self-start">View step-by-step setup →</a>
         </div>
       </div>
     </section>

@@ -16,6 +16,8 @@ Use PL MCP to find PICT Live interview experiences, compare companies, and build
 
 ## Connect an MCP client
 
+[How to use PL MCP](https://pict-live-mcp.vercel.app/how-to) provides manual setup instructions for supported clients and a copyable AI-agent setup prompt.
+
 1. Add the hosted MCP endpoint above to a client that supports remote MCP over HTTP and OAuth. Start the connection from the client to open a consent request.
 2. Sign in with your PL MCP account. If you use an email link, open it in the same browser to return to the pending request.
 3. Approve access, then click **Continue to MCP client** on the approval screen.
@@ -49,12 +51,12 @@ Try asking, "Find Amazon internship interview experiences from batch 2027 and li
 
 ## MCP tools
 
-PL MCP has a [hosted TypeScript server](supabase/functions/pict-live-mcp/tools.ts) and a [local Python server](src/pict_mcp/server.py). The availability column shows where each tool can be called.
+PL MCP provides 9 hosted tools through its [TypeScript server](supabase/functions/pict-live-mcp/tools.ts) and 8 local tools through its [Python server](src/pict_mcp/server.py).
 
 | Tool | Availability | Inputs | What it does |
 | --- | --- | --- | --- |
 | `search_experiences` | Both | `query`, `company`, `role_family`, `batch`, `limit` (1-50, default 10). All optional. | Returns matching interviews with source URLs. A hosted miss for an unindexed company can queue a refresh. |
-| `get_experience` | Both | One of `id` or `url`. Optional `include` accepts `rounds`, `questions`, `tips`, and `comments`. | Returns one stored interview or the requested sections. |
+| `get_experience` | Both | One of `id` or `url`. Optional `include` selects `rounds`, `questions`, or `tips`. | Returns one stored interview or the requested sections. |
 | `list_companies` | Both | Optional `min_count` (default 1). | Lists companies and stored interview counts. |
 | `company_overview` | Both | `company`, optional `topic`. | Summarizes up to 50 recent stored interviews. |
 | `compare_companies` | Both | `company_a` and `company_b`. | Compares two companies using stored reports. |
@@ -66,7 +68,7 @@ PL MCP has a [hosted TypeScript server](supabase/functions/pict-live-mcp/tools.t
 
 ## Skills
 
-Skills are instructions that guide the client on when to call MCP tools and how to present the results.
+Five skills guide client setup, tool usage and interview preparation.
 
 | Skill | When it runs | What it does |
 | --- | --- | --- |
@@ -74,6 +76,7 @@ Skills are instructions that guide the client on when to call MCP tools and how 
 | [`find-company-experiences`](.github/skills/find-company-experiences/SKILL.md) | Request for a company's interview reports | Guides the search and refresh, then presents reports with source links. |
 | [`prepare-for-company`](.github/skills/prepare-for-company/SKILL.md) | Request for company interview prep | Builds an interview prep brief from stored reports. |
 | [`interview-prep-md`](.github/skills/interview-prep-md/SKILL.md) | Request for a Markdown prep guide | Writes a personalized study plan and checklist. |
+| [`pl-mcp-setup`](frontend/public/skills/pl-mcp-setup/SKILL.md) | Request to connect PL MCP | Guides client configuration, OAuth consent, and a connection check. |
 
 ## Repository structure
 
@@ -117,7 +120,7 @@ Crawl4AI drives headless Chromium to load the selected pages. The Python worker 
 
 ## Database
 
-Postgres stores interviews, crawl history, and refresh requests. The Python worker saves interviews and the hosted MCP reads them. The local Python MCP uses SQLite by default. [Database migrations](supabase/migrations/) · [Interview fields](src/pict_mcp/models.py)
+Postgres stores structured interviews in JSONB, alongside indexed company and role metadata. Full-text search and trigram company matching support retrieval. Page history tracks crawl progress and refresh requests enforce cooldowns. The local Python MCP uses SQLite with FTS5 and BM25 ranking. [Database migrations](supabase/migrations/) · [Interview fields](src/pict_mcp/models.py)
 
 ## Tests
 

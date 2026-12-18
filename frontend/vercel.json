@@ -4,7 +4,10 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "trailingSlash": false,
-  "rewrites": [{ "source": "/oauth/consent", "destination": "/index.html" }],
+  "rewrites": [
+    { "source": "/oauth/consent", "destination": "/index.html" },
+    { "source": "/how-to", "destination": "/index.html" }
+  ],
   "headers": [
     {
       "source": "/oauth/consent",
