@@ -124,7 +124,7 @@ class PostgresStore:
             ((error or "Unknown fetch error")[:1000], _now(), clean),
         )
 
-    def mark_rejected(self, url: str) -> None:
+    def mark_rejected(self, url: str, reason: str | None = None) -> None:
         clean = canonicalize_url(url)
         self.mark_discovered(clean)
         self.conn.execute(
@@ -132,11 +132,11 @@ class PostgresStore:
             update public.pages
                set status = 'rejected',
                    fail_count = fail_count + 1,
-                   last_error = null,
+                   last_error = %s,
                    last_checked_at = %s
              where url = %s
             """,
-            (_now(), clean),
+            (reason[:1000] if reason else None, _now(), clean),
         )
 
     def get_page(self, url: str) -> dict[str, Any] | None:

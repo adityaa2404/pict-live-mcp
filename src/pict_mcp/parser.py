@@ -16,8 +16,13 @@ class InterviewParser(ParserHelpers):
 
     @staticmethod
     def parse_interview_page(html_content: str, source_url: str = "") -> Optional[Interview]:
+        interview, _ = InterviewParser.parse_with_diagnostics(html_content, source_url)
+        return interview
+
+    @staticmethod
+    def parse_with_diagnostics(html_content: str, source_url: str = "") -> tuple[Interview | None, str | None]:
         if not html_content or len(html_content.strip()) < 100:
-            return None
+            return None, "HTML was empty or shorter than 100 characters"
 
         soup = BeautifulSoup(html_content, "lxml")
         # PICT's current article template intentionally has no h1: its visible
@@ -32,7 +37,11 @@ class InterviewParser(ParserHelpers):
             and re.search(r"\bInterview\s+Experience\b", article_text, re.I)
         )
         if not has_h1 and not is_pict_article:
-            return None
+            if not article:
+                return None, "No interview article or h1 heading was found"
+            if not soup.find("header"):
+                return None, "Article was found without the expected page header"
+            return None, "Article was found without the expected Interview Experience text or an h1 heading"
 
         body = (article or soup).get_text("\n", strip=True)
         (
@@ -166,7 +175,7 @@ class InterviewParser(ParserHelpers):
             source_url = candidate_source_url
 
         if not company:
-            return None
+            return None, "No company name could be extracted"
 
         stable_id = hashlib.sha1(source_url.encode("utf-8")).hexdigest()[:16]
 
@@ -186,5 +195,5 @@ class InterviewParser(ParserHelpers):
             questions=InterviewParser._unique(questions + [q for item in rounds for q in item.questions]),
             tips=InterviewParser._unique(tips),
             reads=reads,
-        )
+        ), None
 

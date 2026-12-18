@@ -58,6 +58,7 @@ async def run_crawl(
                     name: {"expected": expected, "found": len(found.urls_by_company.get(name, set()))}
                     for name, expected in found.expected_by_company.items()
                 }
+                result["css_comparison"] = found.css_comparison
             if run_id is not None:
                 store.finish_crawl_run(run_id, result=result)
             return result
