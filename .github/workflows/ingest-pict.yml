@@ -49,7 +49,7 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           PICT_CRAWL_AUTHORIZED: ${{ vars.PICT_LIVE_CRAWL_AUTHORIZED }}
-          CRAWL_CONCURRENCY: "1"
+          CRAWL_CONCURRENCY: "2"
           CRAWL_MIN_DELAY_SECONDS: "1.0"
           REVISIT_HOURS: "720"
           PICT_COMPANY: ${{ inputs.company }}

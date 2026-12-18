@@ -93,6 +93,7 @@ Five skills guide client setup, tool usage and interview preparation.
 |       |-- crawler.py               Crawl4AI and Chromium
 |       |-- ingest.py                Fetch, parse, and save
 |       |-- parser.py                Interview fields
+|       |-- parser_css.py            Structured interview extraction comparison
 |       |-- store_postgres.py        Hosted storage adapter
 |       `-- agent/                   Optional LangGraph experiment
 |-- supabase/
@@ -116,7 +117,7 @@ Five skills guide client setup, tool usage and interview preparation.
 
 GitHub Actions starts the Python worker on demand. The worker finds interview links in PICT Live's sitemap and company listings. During a bulk crawl, it uses the saved page history to skip recently indexed pages and retry eligible failures.
 
-Crawl4AI drives headless Chromium to load the selected pages. The Python worker parses the interview details and saves each record with its source URL in Supabase Postgres. Once the job finishes, MCP searches can find the newly saved reports. [Ingestion workflow](.github/workflows/ingest-pict.yml)
+Crawl4AI drives headless Chromium to load the selected pages using a memory-adaptive dispatcher with up to two concurrent sessions and a one-second interval between request starts in hosted ingestion. The Python worker saves each completed interview with its source URL in Supabase Postgres. It also compares structured CSS extraction against the existing parser and reports field differences, crawl duration, retries and recovery counts. Once the job finishes, MCP searches can find the newly saved reports. [Ingestion workflow](.github/workflows/ingest-pict.yml)
 
 ## Database
 

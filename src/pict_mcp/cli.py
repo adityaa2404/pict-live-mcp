@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import sys
+import time
 
 from .config import settings
 from .crawler import Crawler
@@ -37,6 +38,7 @@ async def run_crawl(
     """
     if require_authorization and os.getenv("PICT_CRAWL_AUTHORIZED", "").casefold() != "true":
         raise RuntimeError("Manual CLI crawling requires PICT_CRAWL_AUTHORIZED=true after source-owner approval.")
+    started = time.monotonic()
     with create_store(settings.db_path, settings.database_url) as store:
         run_id = store.start_crawl_run("manual") if hasattr(store, "start_crawl_run") else None
         try:
@@ -59,6 +61,7 @@ async def run_crawl(
                     for name, expected in found.expected_by_company.items()
                 }
                 result["css_comparison"] = found.css_comparison
+            result["total_duration_seconds"] = round(time.monotonic() - started, 3)
             if run_id is not None:
                 store.finish_crawl_run(run_id, result=result)
             return result

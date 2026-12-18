@@ -1,4 +1,5 @@
 from pict_mcp.parser import InterviewParser
+from pict_mcp.parser_css import parse_css
 
 
 def test_current_pict_article_template_without_h1_is_parsed():
@@ -20,11 +21,32 @@ def test_current_pict_article_template_without_h1_is_parsed():
     assert record.branch == "IT"
     assert record.rounds[0].round_name == "Round 1: Online Assessment"
     assert any("GROUP BY" in question for question in record.questions)
+    assert parse_css(html, "https://www.pict.live/single/swikar") == record
 
 
 def test_unrelated_article_is_rejected():
     html = "<html><body><article><header>Company news</header><h2>Quarterly update</h2></article></body></html>"
     assert InterviewParser.parse_interview_page(html, "https://www.pict.live/single/news") is None
+    assert parse_css(html, "https://www.pict.live/single/news") is None
+
+
+def test_css_record_extracts_metadata_rounds_questions_and_tips():
+    html = """<html><head><link rel="canonical" href="https://www.pict.live/single/report"></head>
+    <body><h1>Interview Experience</h1><p>Company: Example</p><p>Role: SDE</p><p>Branch: IT</p>
+    <p>Batch: 2027</p><p>Location: Pune</p><p>Mode: On-campus</p><p>December 15, 2026</p><p>42 reads</p>
+    <span class="tech-tag">Python</span><h2>Round 1: Technical</h2><p>The interview lasted 45 minutes.</p>
+    <ul><li>Explain how a binary search works.</li></ul><h2>Tips</h2><ul><li>Practice explaining trade-offs.</li></ul>
+    </body></html>"""
+    record = parse_css(html, "https://www.pict.live/single/requested")
+    assert record is not None
+    assert record.source_url.endswith("/report")
+    assert (record.company, record.role, record.branch, record.batch) == ("Example", "SDE", "IT", "2027")
+    assert (record.location, record.mode, record.date, record.reads) == ("Pune", "On-campus", "December 15, 2026", 42)
+    assert record.technologies == ["Python"]
+    assert record.rounds[0].duration == "45 minutes"
+    assert record.rounds[0].questions == ["Explain how a binary search works."]
+    assert record.questions == ["Explain how a binary search works."]
+    assert record.tips == ["Practice explaining trade-offs."]
 
 
 
