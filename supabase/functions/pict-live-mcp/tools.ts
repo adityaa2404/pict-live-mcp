@@ -414,7 +414,7 @@ export function registerPictTools(server: McpServer, db: SupabaseClient, refresh
     'search_experiences',
     {
       title: 'Search interview experiences',
-      description: 'Search stored PICT interview experiences by keyword and filters. On a company miss, this can automatically queue a company-scoped PICT Live refresh. Report the refresh status and retry after ingestion finishes.',
+      description: 'Call first when the user asks to find, list, or see stored PICT interview reports by company, keyword, or filter. On a company miss, this can automatically queue a company-scoped PICT Live refresh. Report the refresh status and retry after ingestion finishes.',
       inputSchema: {
         query: z.string().default(''),
         company: z.string().optional(),
@@ -474,7 +474,7 @@ export function registerPictTools(server: McpServer, db: SupabaseClient, refresh
     'get_experience',
     {
       title: 'Get interview experience',
-      description: 'Retrieve one stored experience by ID or source URL.',
+      description: 'Retrieve full details, rounds, or questions for an individual stored report. Use its ID or source URL, directly if the user supplied one or after search_experiences.',
       inputSchema: {
         id: z.string().default(''),
         url: z.string().default(''),
@@ -510,7 +510,7 @@ export function registerPictTools(server: McpServer, db: SupabaseClient, refresh
     'list_companies',
     {
       title: 'List companies',
-      description: 'List companies and their locally stored interview counts.',
+      description: 'Use when the user asks which companies have stored reports. Returns company names and interview counts.',
       inputSchema: { min_count: z.number().int().min(1).default(1) },
     },
     async ({ min_count }) => {
@@ -524,7 +524,7 @@ export function registerPictTools(server: McpServer, db: SupabaseClient, refresh
     'company_overview',
     {
       title: 'Company interview overview',
-      description: 'Aggregate company interview data from up to the 50 most recent stored experiences.',
+      description: 'Use when the user asks about interview trends or patterns for one company. Analyzes up to its 50 most recent stored experiences.',
       inputSchema: { company: z.string().min(1), topic: z.string().optional() },
     },
     async ({ company, topic }) => toolResult(await companyOverview(db, company.trim(), topic)),
@@ -534,7 +534,7 @@ export function registerPictTools(server: McpServer, db: SupabaseClient, refresh
     'compare_companies',
     {
       title: 'Compare companies',
-      description: 'Compare two companies using their recent stored interview experiences.',
+      description: 'Use when the user asks to compare two companies’ interview experiences. Analyzes their recent stored reports.',
       inputSchema: { company_a: z.string().min(1), company_b: z.string().min(1) },
     },
     async ({ company_a, company_b }) => {
@@ -558,7 +558,7 @@ export function registerPictTools(server: McpServer, db: SupabaseClient, refresh
     'data_status',
     {
       title: 'Data status',
-      description: 'Report interview count, page statuses and last crawl time.',
+      description: 'Use when the user asks about overall dataset coverage or freshness. Returns the stored interview count, page statuses, and last crawl time.',
       inputSchema: {},
     },
     async () => {

@@ -19,11 +19,14 @@ export const prepDocumentGuidance = {
 };
 
 export const serverInstructions = [
+  'For a first greeting by itself or a question about what PL MCP does, use pl-mcp-welcome if skills are available. Briefly say that PL MCP helps find candidate-reported PICT Live interviews and prepare with source links. Give one example prompt, such as “Find Comprinno interview experiences.” A greeting needs no tool call or intake question.',
+  'When a message contains a concrete PICT Live request, act on that intent in the same turn, including when it starts with a greeting. Use the matching skill when available. Follow the tool routing below even when skills are unavailable.',
   prepToolDescription,
+  'For a chat prep brief, use prepare-for-company when available and give the evidence-backed brief without asking for the assessment date or preparation level. Collect those inputs only after the user requests or accepts a prep document.',
+  'For a prep document, use interview-prep-md when available and follow the prep result’s document outline.',
   prepDocumentGuidance.before_writing,
-  'When a guide is requested, follow the preparation result’s document outline. When stored prep evidence is missing, give clearly labeled general preparation without initiating or offering a refresh.',
-  'On a first greeting, briefly introduce PL MCP. It brings PICT Live candidate-reported interview experiences into the chat so users can search companies, compare rounds and topics, and get source-linked prep without copying website text. Offer one concrete example, then ask which company or role they are targeting. For a specific first request, answer it directly.',
-  'Use search_experiences for raw reports, then get_experience for full rounds and questions. Use company_overview and compare_companies for trends, and list_companies or data_status for coverage. Cite original interview URLs and keep outside sources out of PICT Live results.',
+  'When stored prep evidence is missing, give clearly labeled general preparation without initiating or offering a refresh.',
+  'For raw reports, use find-company-experiences when available and call search_experiences, then get_experience for requested full rounds and questions. Use company_overview for one company’s trends, compare_companies for comparisons, list_companies for which companies are stored, and data_status for overall coverage. Cite original interview URLs and keep outside sources out of PICT Live results.',
   'Search stored evidence first. Use request_company_refresh only after the user asks again for newer or additional reports for the same company, after seeing the available results or hearing that none matched. A first request for a company or for recent reports is a search. Never set repeated_request to true unless the user actually asked again.',
   'A queued refresh is pending. Use company_refresh_status when the user asks to check an existing refresh. After it finishes, search again for the requested company and compare dates or source URLs when the user asked for new material. If you still find no matching or newer report, say briefly that you are sorry and explain what you checked. If the crawl failed, state that you could not verify newer data. Keep any general prep advice clearly labeled.',
 ].join(' ');

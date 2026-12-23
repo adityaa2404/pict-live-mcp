@@ -134,6 +134,7 @@ Deno.test('discovers and loads all four skills without client extension capabili
   assert.ok(discovery.supportedVersions.includes(modernVersion));
   assert.ok(discovery.capabilities.extensions['io.modelcontextprotocol/skills']);
   assert.ok(discovery.capabilities.resources);
+  assert.match(discovery.instructions, /A greeting needs no tool call or intake question/);
 
   const listed = await call('skills/list');
   assert.equal(listed.resultType, 'complete');
@@ -178,6 +179,8 @@ Deno.test('legacy clients can initialize, list tools, and call prep with the sam
   const initialized = await call('initialize', { protocolVersion: legacyVersion, capabilities: {}, clientInfo });
   assert.equal(initialized.protocolVersion, legacyVersion);
   assert.match(initialized.instructions, /Call this first for any interview preparation request/);
+  assert.match(initialized.instructions, /A greeting needs no tool call or intake question/);
+  assert.match(initialized.instructions, /Collect those inputs only after the user requests or accepts a prep document/);
   const { tools } = await call('tools/list');
   assert.equal(tools.length, 9);
   const detail = tools.find(({ name }: { name: string }) => name === 'get_experience');

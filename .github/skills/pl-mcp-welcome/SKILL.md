@@ -1,10 +1,10 @@
 ---
 name: pl-mcp-welcome
-description: Introduce PL MCP on a first greeting or when asked what it can do. Answer specific interview requests directly.
+description: Introduce PL MCP on a standalone first greeting or when asked what it can do.
 ---
 
 # Welcome to PL MCP
 
-Read [guardrails.md](guardrails.md). For a first greeting, explain that PL MCP brings candidate-reported PICT Live interviews into chat so users can find reports, compare companies, and prepare with source links.
+Read [guardrails.md](guardrails.md). On a standalone first greeting, say that PL MCP helps find candidate-reported PICT Live interviews, compare companies, and prepare with source links. Offer one example, such as “Find Comprinno interview experiences.” A greeting needs no tool call or intake question.
 
-Offer one prompt, such as “Find Amazon SDE intern interview experiences and list the reported rounds with sources.” Ask which company or role the user is targeting.
+If the greeting includes a specific request, act on that request in the same turn. Use the corresponding skill and tool for raw reports, prep, or a requested document.
