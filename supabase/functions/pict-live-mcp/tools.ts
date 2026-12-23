@@ -1,7 +1,8 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import type { CompanyRefresh } from './company-refresh.ts';
+import { prepDocumentGuidance, prepToolDescription } from './server-instructions.ts';
 
 type JsonObject = Record<string, unknown>;
 
@@ -37,6 +38,60 @@ type Experience = {
 const toolResult = (value: unknown) => ({
   content: [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }],
 });
+
+const templateStrings = [
+  '[Question 1]',
+  '[Question 2]',
+  '[Question 3]',
+  '[Round Name]',
+  '(e.g., Online Assessment, Technical Interview 1)',
+  '(e.g., Technical Interview 2, HR Round)',
+  '[Detailed description of the round]',
+  '[Easy, Medium, Hard]',
+  '[How did you perform? What was challenging? Tips for this round?]',
+  '[Your performance and tips]',
+  '[How was your overall experience with the company? Positive, negative, or neutral?]',
+  '[List of topics to prepare for this company and role, e.g., DSA, System Design, specific technologies, behavioral questions.]',
+  '[Any general tips or advice for future candidates?]',
+  '[Selected/Rejected/Waiting] (Optional)',
+  '(e.g., LinkedIn, Company Website, Referral, On-Campus)',
+];
+
+function cleanEvidenceText(value: string): string | null {
+  let cleaned = value;
+  for (const template of templateStrings) {
+    cleaned = cleaned.replaceAll(template, '');
+  }
+  if (cleaned === value) return value;
+
+  // A field heading with no remaining value contributes no evidence.
+  cleaned = cleaned.trim();
+  return cleaned && !/^[\p{L}][\p{L}\p{N} /'()&-]*:$/u.test(cleaned) ? cleaned : null;
+}
+
+function cleanEvidenceValue(value: unknown): unknown {
+  if (typeof value === 'string') return cleanEvidenceText(value);
+  if (Array.isArray(value)) {
+    return value.flatMap((item) => {
+      const cleaned = cleanEvidenceValue(item);
+      return typeof item === 'string' && cleaned === null ? [] : [cleaned];
+    });
+  }
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, cleanEvidenceValue(item)]));
+  }
+  return value;
+}
+
+function cleanExperience(data: JsonObject): Experience {
+  const record = cleanEvidenceValue(data) as Experience;
+  if (record.rounds) {
+    record.rounds = record.rounds.filter((round) =>
+      round.round_name || round.description || round.duration || textValues(round.questions).length
+    );
+  }
+  return record;
+}
 
 function slugify(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
@@ -120,7 +175,7 @@ async function companyRecords(
   const rows = (recordsResult.data ?? []) as Array<{ data_json: Experience }>;
   return {
     total: Number(countResult.data ?? 0),
-    records: rows.map((row) => row.data_json),
+    records: rows.map((row) => cleanExperience(row.data_json)),
   };
 }
 
@@ -227,32 +282,6 @@ async function companyOverview(
   };
 }
 
-function addAttributed(
-  target: Array<JsonObject>,
-  index: Map<string, JsonObject>,
-  value: string,
-  sourceUrl: string,
-  maxCount: number,
-): void {
-  const clean = value.trim();
-  if (!clean) return;
-  const key = clean.toLocaleLowerCase();
-  const existing = index.get(key);
-  if (!existing) {
-    if (target.length >= maxCount) return;
-    const entry: JsonObject = {
-      text: clean,
-      source_url: sourceUrl,
-      source_urls: sourceUrl ? [sourceUrl] : [],
-    };
-    index.set(key, entry);
-    target.push(entry);
-    return;
-  }
-  const urls = existing.source_urls as string[];
-  if (sourceUrl && !urls.includes(sourceUrl)) urls.push(sourceUrl);
-}
-
 async function prepareForCompany(
   db: SupabaseClient,
   company: string,
@@ -275,13 +304,15 @@ async function prepareForCompany(
   for (const query of queries) {
     const matches = await searchRows(db, query, company, 20);
     queriesTried.push({ query, hit_count: matches.length });
-    for (const hit of matches) hits.set(hit.id, hit);
+    for (const hit of matches) {
+      if (!hits.has(hit.id)) hits.set(hit.id, hit);
+    }
     if (hits.size >= limit) break;
   }
 
-  const records = [...hits.values()].slice(0, limit).map((hit) => hit.data_json as Experience);
+  const reports = [...hits.values()].slice(0, limit);
 
-  if (records.length === 0) {
+  if (reports.length === 0) {
     const { data, error } = await db.rpc('list_interview_companies', { min_count: 1 });
     if (error) throw new Error('Company discovery failed: ' + error.message);
     return {
@@ -289,21 +320,16 @@ async function prepareForCompany(
       company,
       closest_companies: (data ?? []).slice(0, 5).map((item: { company: string }) => item.company),
       queries_tried: queriesTried,
-      next_step: 'No stored records are available. To request a PICT Live refresh, call search_experiences with this company before retrying this preparation pack.',
+      next_step: 'Say that no candidate-reported experiences are available for this company. Offer clearly labeled general preparation for the stated role, or role-agnostic preparation if no role is known. Stay on stored evidence for preparation and do not start or offer a refresh.',
+      document_guidance: prepDocumentGuidance,
     };
   }
 
   const roles: string[] = [];
   const batches: string[] = [];
-  const rounds: Array<JsonObject> = [];
-  const questions: Array<JsonObject> = [];
-  const tips: Array<JsonObject> = [];
   const sources: string[] = [];
   const roleKeys = new Set<string>();
   const batchKeys = new Set<string>();
-  const roundIndex = new Map<string, JsonObject>();
-  const questionIndex = new Map<string, JsonObject>();
-  const tipIndex = new Map<string, JsonObject>();
   const technologyCounts = new Map<string, number>();
   const technologyNames = new Map<string, string>();
   const evidence: Array<JsonObject> = [];
@@ -318,38 +344,23 @@ async function prepareForCompany(
     }
   };
 
-  for (const record of records) {
+  for (const report of reports) {
+    const record = cleanExperience(report.data_json);
     addUnique(roles, roleKeys, record.role);
     addUnique(batches, batchKeys, record.batch);
-    const source = record.source_url ?? '';
+    const source = report.source_url;
     if (source && !sources.includes(source)) sources.push(source);
 
-    const rawRounds = record.rounds ?? [];
-    const recordRounds: JsonObject[] = [];
-    for (const item of rawRounds) {
-      const name = String(item.round_name ?? '').trim();
-      const description = String(item.description ?? '');
-      const roundQuestions = textValues(item.questions, 10);
-      if (name) {
-        const key = name.toLocaleLowerCase();
-        let entry = roundIndex.get(key);
-        if (!entry) {
-          entry = { name, description, source_url: source, source_urls: [] as string[] };
-          roundIndex.set(key, entry);
-          rounds.push(entry);
-        }
-        const urls = entry.source_urls as string[];
-        if (source && !urls.includes(source)) urls.push(source);
-      }
-      recordRounds.push({ name, description, questions: roundQuestions });
-    }
-
-    const topQuestions = textValues(record.questions, 10);
-    const attributedQuestions = [
-      ...textValues(record.questions),
-      ...rawRounds.flatMap((item) => textValues(item.questions)),
-    ];
-    for (const value of attributedQuestions) addAttributed(questions, questionIndex, value, source, 40);
+    const recordRounds = (record.rounds ?? []).map((round) => ({
+      name: String(round.round_name ?? '').trim(),
+      description: String(round.description ?? ''),
+      questions: textValues(round.questions, 10),
+    }));
+    const roundQuestionKeys = new Set(recordRounds.flatMap((round) =>
+      round.questions.map((question) => question.toLocaleLowerCase())
+    ));
+    const additionalQuestions = textValues(record.questions)
+      .filter((question) => !roundQuestionKeys.has(question.toLocaleLowerCase())).slice(0, 10);
 
     const recordTechnologies = new Map<string, string>();
     for (const technology of textValues(record.technologies)) {
@@ -360,16 +371,14 @@ async function prepareForCompany(
       technologyNames.set(key, technologyNames.get(key) ?? value);
     }
 
-    for (const tip of textValues(record.tips)) addAttributed(tips, tipIndex, tip, source, 15);
-
     evidence.push({
-      experience_id: record.id,
+      experience_id: report.id,
       role: record.role ?? null,
       batch: record.batch ?? null,
       date: record.published_at ?? record.date ?? null,
       source_url: source,
       rounds: recordRounds,
-      questions: topQuestions,
+      questions: additionalQuestions,
       technologies: textValues(record.technologies, 15),
       tips: textValues(record.tips, 5),
     });
@@ -383,22 +392,20 @@ async function prepareForCompany(
   return {
     status: 'ok',
     company,
-    experience_count: records.length,
+    experience_count: reports.length,
     roles,
     batches,
-    rounds,
-    questions,
     technologies: technologyFrequency.map((item) => item.name),
     technology_frequency: technologyFrequency,
-    tips,
     sources,
     evidence,
     queries_tried: queriesTried,
     model_instructions:
       'Write a preparation brief using only this evidence. Cite source URLs beside relevant claims. ' +
-      'Use evidence entries to keep each interview rounds and questions together. ' +
+      'Use evidence entries to keep each interview’s rounds and questions together. ' +
       'Distinguish repeated patterns from one-off reports; technology_frequency counts distinct ' +
       'experiences, not mentions. Do not invent questions, rounds, or company facts. If evidence is thin, say so.',
+    document_guidance: prepDocumentGuidance,
   };
 }
 
@@ -422,7 +429,7 @@ export function registerPictTools(server: McpServer, db: SupabaseClient, refresh
       const refresh = rows.length === 0 && companyName ? await refreshCompany.request(companyName) : undefined;
       return toolResult({
         count: rows.length,
-        experiences: rows.map((row) => ({
+        experiences: rows.map((row) => cleanEvidenceValue({
           id: row.id,
           source_url: row.source_url,
           company: row.company,
@@ -471,7 +478,7 @@ export function registerPictTools(server: McpServer, db: SupabaseClient, refresh
       inputSchema: {
         id: z.string().default(''),
         url: z.string().default(''),
-        include: z.array(z.enum(['rounds', 'questions', 'tips', 'comments'])).optional(),
+        include: z.array(z.enum(['rounds', 'questions', 'tips'])).optional(),
       },
     },
     async ({ id, url, include }) => {
@@ -489,7 +496,7 @@ export function registerPictTools(server: McpServer, db: SupabaseClient, refresh
       const { data, error } = await db.rpc('get_experience', { p_id: id || null, p_source_url: sourceUrl });
       if (error) throw new Error('Experience lookup failed. Verify the ID or canonical PICT Live URL and retry.');
       if (!data) return toolResult({ found: false, message: 'No stored experience matched that identifier. Use search_experiences to discover valid IDs.' });
-      const record = data.data_json as Experience;
+      const record = cleanExperience(data.data_json);
       if (include) {
         const selected: JsonObject = { found: true, id: data.id, company: data.company, source_url: data.source_url };
         for (const section of include) selected[section] = record[section];
@@ -565,7 +572,7 @@ export function registerPictTools(server: McpServer, db: SupabaseClient, refresh
     'prepare_for_company',
     {
       title: 'Prepare for company interview',
-      description: 'Return a source-linked evidence pack from local PICT interview records. No crawling or LLM call occurs.',
+      description: prepToolDescription,
       inputSchema: {
         company: z.string().min(1),
         role: z.string().optional(),

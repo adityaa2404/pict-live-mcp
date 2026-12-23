@@ -1,16 +1,14 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import { createMcpHandler, type McpHandlerRequestOptions } from '@modelcontextprotocol/server';
 import { createClient } from '@supabase/supabase-js';
 import { withOAuthProtectedResource } from '@supabase/server';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
-import { registerPictTools } from './tools.ts';
+import { createPictServer } from './mcp.ts';
 import { renderOAuthConsentPage } from './oauth-consent.ts';
 import { readOAuthAccessTokenClaims } from './auth-claims.ts';
 import { isOriginAllowed, parseAllowedOrigins } from './origin-policy.ts';
 import { createCompanyRefresh } from './company-refresh.ts';
-import { serverInstructions } from './server-instructions.ts';
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL');
 
@@ -52,7 +50,18 @@ if (!supabaseUrl || !supabaseAnonKey || !supabaseServiceRoleKey) {
   throw new Error('Missing Supabase URL, publishable key, or server-only secret key.');
 }
 
-type AppEnv = { Variables: { userId: string } };
+type AppEnv = { Variables: { authInfo: NonNullable<McpHandlerRequestOptions['authInfo']> } };
+
+const mcpHandler = createMcpHandler(({ authInfo }) => {
+  const userId = authInfo?.extra?.userId;
+  if (typeof userId !== 'string') throw new Error('Missing verified OAuth user.');
+
+  // The server-only key is never forwarded to MCP clients.
+  const database = createClient(supabaseUrl, supabaseServiceRoleKey, {
+    auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+  });
+  return createPictServer(database, createCompanyRefresh(database, userId, refreshDispatchToken));
+}, { legacy: 'stateless', maxRequestBodySize: MAX_BODY_BYTES });
 
 const app = new Hono<AppEnv>().basePath('/pict-live-mcp');
 // Browser requests must present an explicitly allowed Origin. Native and
@@ -67,7 +76,7 @@ app.use('*', async (c, next) => {
 app.use('*', cors({
   origin: (origin) => allowedOrigins.has(origin) ? origin : '',
   allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
-  allowHeaders: ['authorization', 'content-type', 'mcp-protocol-version', 'mcp-session-id', 'last-event-id'],
+  allowHeaders: ['authorization', 'content-type', 'mcp-protocol-version', 'mcp-method', 'mcp-name', 'mcp-session-id', 'last-event-id'],
   exposeHeaders: ['mcp-session-id', 'mcp-protocol-version'],
   maxAge: 600,
 }));
@@ -106,30 +115,18 @@ app.use('*', async (c, next) => {
   if (!bucket || bucket.resetAt <= now) buckets.set(userId, { count: 1, resetAt: now + WINDOW_MS });
   else if (++bucket.count > USER_LIMIT) return c.json({ error: 'Rate limit exceeded. Retry after the current 60-second window.' }, 429, { 'Retry-After': String(Math.ceil((bucket.resetAt - now) / 1000)) });
   if (buckets.size > 10_000) for (const [key, value] of buckets) if (value.resetAt <= now) buckets.delete(key);
-  c.set('userId', userId);
+  c.set('authInfo', { token, clientId: oauthClaims.client_id, scopes: [], extra: { userId } });
   await next();
 });
 
 app.all('*', async (c) => {
   const contentLength = Number(c.req.header('content-length') ?? 0);
   if (contentLength > MAX_BODY_BYTES) return c.json({ error: 'Request body exceeds the 256 KiB limit.' }, 413);
-  const userId = c.get('userId');
-  // This credential is only available inside the Edge Function. Never forward
-  // the caller's JWT to Postgres: database RPC execution is reserved for service_role.
-  const database = createClient(supabaseUrl!, supabaseServiceRoleKey!, {
-    auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
-  });
-  const server = new McpServer({ name: 'PL MCP', version: '1.2.0' }, { instructions: serverInstructions });
-  registerPictTools(server, database, createCompanyRefresh(database, userId, refreshDispatchToken));
-  const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-  await server.connect(transport);
+  const authInfo = c.get('authInfo');
   try {
-    const response = await transport.handleRequest(c.req.raw);
-    await transport.close(); await server.close();
-    return response;
+    return await mcpHandler.fetch(c.req.raw, { authInfo });
   } catch (error) {
-    await transport.close().catch(() => undefined); await server.close().catch(() => undefined);
-    console.error('MCP request failed', { userId, error: String(error) });
+    console.error('MCP request failed', { userId: authInfo.extra?.userId, error: String(error) });
     return c.json({ error: 'MCP request failed. Check tool parameters and retry.' }, 500);
   }
 });

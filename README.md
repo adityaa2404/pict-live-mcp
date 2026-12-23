@@ -68,15 +68,20 @@ PL MCP provides 9 hosted tools through its [TypeScript server](supabase/function
 
 ## Skills
 
-Five skills guide client setup, tool usage and interview preparation.
+The hosted connector serves four workflow skills over MCP `2026-07-28`. Eligible Claude web, desktop, and mobile chats can load them, subject to model, plan, and organization settings. Claude may ask for consent. Clients can use the tools without loading skills. [Claude Skills over MCP](https://claude.com/docs/connectors/building/skills)
 
 | Skill | When it runs | What it does |
 | --- | --- | --- |
-| [`pl-mcp-welcome`](.github/skills/pl-mcp-welcome/SKILL.md) | First greeting or a question about PL MCP | Introduces the project and suggests a starter prompt. |
-| [`find-company-experiences`](.github/skills/find-company-experiences/SKILL.md) | Request for a company's interview reports | Guides the search and refresh, then presents reports with source links. |
-| [`prepare-for-company`](.github/skills/prepare-for-company/SKILL.md) | Request for company interview prep | Builds an interview prep brief from stored reports. |
-| [`interview-prep-md`](.github/skills/interview-prep-md/SKILL.md) | Request for a Markdown prep guide | Writes a personalized study plan and checklist. |
-| [`pl-mcp-setup`](frontend/public/skills/pl-mcp-setup/SKILL.md) | Request to connect PL MCP | Guides client configuration, OAuth consent, and a connection check. |
+| [`pl-mcp-welcome`](skills/pl-mcp-welcome/SKILL.md) | First greeting or a question about PL MCP | Introduces the project and suggests a starter prompt. |
+| [`find-company-experiences`](skills/find-company-experiences/SKILL.md) | Request for a company's interview reports | Guides the search and refresh, then presents reports with source links. |
+| [`prepare-for-company`](skills/prepare-for-company/SKILL.md) | Request for company interview prep | Builds an interview prep brief from stored reports. |
+| [`interview-prep-md`](skills/interview-prep-md/SKILL.md) | Request for a Markdown prep guide | Collects the assessment date and preparation level, then writes a personalized guide and checklist. |
+
+Claude Code can load skills from a direct MCP connection starting in 2.1.331, or from a claude.ai connector starting in 2.1.347. Repository copies are available in `.claude/skills` for Claude Code, `.github/skills` for Copilot, and `.agents/skills` for Codex. [Claude Code connector support](https://claude.com/docs/connectors/building/skills) · [Copilot customization reference](https://docs.github.com/en/copilot/reference/customization-cheat-sheet)
+
+Edit the canonical files in [skills/](skills/), then run `python scripts/generate_skills.py` to update the repository copies and hosted bundle. Use `python scripts/generate_skills.py --check` to verify them. Download [`pl-mcp-setup`](frontend/public/skills/pl-mcp-setup/SKILL.md) from the website for setup and OAuth guidance.
+
+Hosted `prepare_for_company` returns one entry per report under `evidence`. Read rounds, questions, and tips there. Report-level questions add to the questions already listed under rounds.
 
 ## Repository structure
 
@@ -126,6 +131,12 @@ Postgres stores structured interviews in JSONB, alongside indexed company and ro
 ## Tests
 
 GitHub Actions checks the Python worker, database migrations, and hosted MCP server. [CI workflow](.github/workflows/ci.yml)
+
+### Hosted connector acceptance
+
+After deploying to staging, connect through OAuth and check that Claude Code's `/mcp` shows protocol `2026-07-28` and the four skills. Load the skills through the connector and check that the skill file and its guardrails are readable. Repeat discovery and loading in an eligible Claude web, desktop, and mobile chat. Verify the repo-installed copies in Claude Code, Copilot, and Codex from a fresh checkout.
+
+In a fresh chat, ask “Help me prepare for Comprinno” and verify that the first tool called is `prepare_for_company`. Follow with “Give me an md” and verify that the assistant asks for both the assessment date and preparation level before drafting. Provide both and check for source-linked reported stages, concrete practice, a schedule, and an editable checklist. Repeat with skills disabled and with an explicit request to skip intake. The skipped-input guide should be labeled provisional. Record the client version, model, and outcome for each check.
 
 ## Disclaimer
 

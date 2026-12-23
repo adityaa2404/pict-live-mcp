@@ -1,10 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { createMcpHandler } from '@modelcontextprotocol/server';
 import { Client } from 'npm:@modelcontextprotocol/sdk@1.25.3/client/index.js';
-import { InMemoryTransport } from 'npm:@modelcontextprotocol/sdk@1.25.3/inMemory.js';
+import { StreamableHTTPClientTransport } from 'npm:@modelcontextprotocol/sdk@1.25.3/client/streamableHttp.js';
 import { createCompanyRefresh } from './company-refresh.ts';
-import { serverInstructions } from './server-instructions.ts';
-import { registerPictTools } from './tools.ts';
+import { createPictServer } from './mcp.ts';
 
 Deno.test('a reserved company refresh dispatches the existing bounded ingestion workflow', async () => {
   const db = {
@@ -101,14 +100,14 @@ Deno.test('the MCP connection sends the welcome and requires the repeat flag to 
     dispatches.push(String(url));
     return Promise.resolve(new Response(null, { status: 204 }));
   });
-  const server = new McpServer({ name: 'PL MCP', version: 'test' }, { instructions: serverInstructions });
+  const handler = createMcpHandler(() => createPictServer(db, refresh));
   const client = new Client({ name: 'test', version: '1' });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  registerPictTools(server, db, refresh);
+  const transport = new StreamableHTTPClientTransport(new URL('http://localhost/pict-live-mcp'), {
+    fetch: (input, init) => handler.fetch(new Request(input, init)),
+  });
 
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
+    await client.connect(transport);
     if (!client.getInstructions()?.includes('first greeting')) throw new Error('Welcome instructions were not sent.');
     const search = await client.callTool({ name: 'search_experiences', arguments: { company: 'Amazon' } });
     if (search.isError) throw new Error('Expected the stored company search to succeed.');
@@ -122,6 +121,6 @@ Deno.test('the MCP connection sends the welcome and requires the repeat flag to 
     if (confirmed.isError || dispatches.length !== 1) throw new Error('Expected exactly one explicit refresh.');
   } finally {
     await client.close();
-    await server.close();
+    await handler.close();
   }
 });

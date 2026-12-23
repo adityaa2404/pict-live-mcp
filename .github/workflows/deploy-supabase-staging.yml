@@ -31,6 +31,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check generated skill copies
+        run: python3 scripts/generate_skills.py --check
+
       - name: Install Supabase CLI
         uses: supabase/setup-cli@3c2f5e2ae34c34e428e8e206e2c4d21fa2d20fbf
         with:
@@ -143,7 +146,9 @@ jobs:
           status="$(curl --silent --show-error --dump-header /tmp/mcp-auth-headers --output /tmp/mcp-auth-response --write-out '%{http_code}' \
             --request POST "$endpoint" \
             --header 'content-type: application/json' \
-            --data '{}')"
+            --header 'mcp-protocol-version: 2026-07-28' \
+            --header 'mcp-method: server/discover' \
+            --data '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}')"
           if [ "$status" != "401" ]; then
             echo "::error::Expected an unauthenticated MCP request to return 401; got $status."
             cat /tmp/mcp-auth-response
@@ -154,4 +159,15 @@ jobs:
             cat /tmp/mcp-auth-headers
             exit 1
           fi
-          echo "Health, OAuth discovery and consent UI are live; unauthenticated MCP access returns an OAuth challenge."
+
+          if [[ -n "${MCP_ALLOWED_ORIGINS//[[:space:]]/}" ]]; then
+            origin="$(printf '%s' "$MCP_ALLOWED_ORIGINS" | tr ',[:space:]' '\n' | sed -n '/./{p;q;}')"
+            cors_headers="$(curl --fail --silent --show-error --dump-header - --output /dev/null \
+              --request OPTIONS "$endpoint" \
+              --header "origin: $origin" \
+              --header 'access-control-request-method: POST' \
+              --header 'access-control-request-headers: authorization,content-type,mcp-protocol-version,mcp-method,mcp-name')"
+            grep -Fqi "access-control-allow-origin: $origin" <<< "$cors_headers"
+            grep -qi '^access-control-allow-headers: .*mcp-method.*mcp-name' <<< "$cors_headers"
+          fi
+          echo "Health, OAuth discovery and consent UI are live; unauthenticated MCP discovery returns an OAuth challenge."
